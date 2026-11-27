@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>snapfind</title>
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-row">
+      <div class="brand-group">
+        <span class="brand">snapfind</span>
+        <span id="status-line" class="status-line">Loading index...</span>
+      </div>
+      <div class="actions-group">
+        <button id="rescan-btn" type="button" class="btn">Rescan</button>
+      </div>
+    </div>
+    <div class="search-wrap">
+      <input
+        id="search-input"
+        type="search"
+        autocomplete="off"
+        spellcheck="false"
+        placeholder="Search text inside your screenshots, e.g. order id, error, rx 6600"
+        aria-label="Search text inside your screenshots"
+      >
+      <kbd class="shortcut-hint" title="Press / to focus">/</kbd>
+    </div>
+  </header>
+
+  <main class="main">
+    <div id="empty-state" class="empty-state" hidden></div>
+    <div id="grid" class="grid" role="list"></div>
+  </main>
+
+  <div id="lightbox" class="lightbox" hidden tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="lb-name">
+    <div class="lb-backdrop" data-close="1"></div>
+    <div class="lb-dialog">
+      <div class="lb-media">
+        <img id="lb-img" alt="">
+      </div>
+      <aside class="lb-side">
+        <div class="lb-head">
+          <div>
+            <div id="lb-name" class="lb-name"></div>
+            <div id="lb-meta" class="lb-meta"></div>
+          </div>
+          <button id="lb-close" type="button" class="btn btn-ghost" aria-label="Close">Esc</button>
+        </div>
+        <div class="lb-actions">
+          <button id="lb-open" type="button" class="btn">Open</button>
+          <button id="lb-reveal" type="button" class="btn">Show in folder</button>
+          <button id="lb-copy" type="button" class="btn">Copy text</button>
+        </div>
+        <div class="lb-text-label">Extracted text</div>
+        <pre id="lb-text" class="lb-text"></pre>
+      </aside>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
