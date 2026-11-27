@@ -118,7 +118,6 @@ async def _recognize_winrt_file(file_path: Path, winrt_mods: dict) -> tuple[str,
 
 
 def recognize(path: str | Path) -> tuple[str, int, int]:
-    """Run Windows offline OCR on an image file and return (text, width, height)."""
     winrt_mods = _load_winrt()
     engine = _get_engine(winrt_mods)
     max_dim = int(winrt_mods["OcrEngine"].max_image_dimension)

@@ -14,6 +14,7 @@
         <span id="status-line" class="status-line">Loading index...</span>
       </div>
       <div class="actions-group">
+        <button id="live-btn" type="button" class="btn btn-live is-live" aria-pressed="true" title="Toggle live auto-refresh">Live</button>
         <button id="rescan-btn" type="button" class="btn">Rescan</button>
       </div>
     </div>
@@ -23,7 +24,7 @@
         type="search"
         autocomplete="off"
         spellcheck="false"
-        placeholder="Search text inside your screenshots, e.g. order id, error, rx 6600"
+        placeholder="Search text inside your screenshots, e.g. order id, error, 8080"
         aria-label="Search text inside your screenshots"
       >
       <kbd class="shortcut-hint" title="Press / to focus">/</kbd>
@@ -31,8 +32,25 @@
   </header>
 
   <main class="main">
+    <div id="notice-bar" class="notice-bar" role="status" aria-live="polite" hidden></div>
     <div id="empty-state" class="empty-state" hidden></div>
     <div id="grid" class="grid" role="list"></div>
+    <nav id="pager" class="pager" aria-label="Pagination" hidden>
+      <span id="pager-info" class="pager-info"></span>
+      <div class="pager-controls">
+        <button id="prev-page-btn" type="button" class="btn" title="Previous page ([)">Prev</button>
+        <span id="page-label" class="pager-label">Page 1 / 1</span>
+        <button id="next-page-btn" type="button" class="btn" title="Next page (])">Next</button>
+      </div>
+      <label class="pager-size">
+        <span>Per page</span>
+        <select id="limit-select" class="pager-select" aria-label="Results per page">
+          <option value="24">24</option>
+          <option value="60" selected>60</option>
+          <option value="120">120</option>
+        </select>
+      </label>
+    </nav>
   </main>
 
   <div id="lightbox" class="lightbox" hidden tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="lb-name">
@@ -47,13 +65,18 @@
             <div id="lb-name" class="lb-name"></div>
             <div id="lb-meta" class="lb-meta"></div>
           </div>
-          <button id="lb-close" type="button" class="btn btn-ghost" aria-label="Close">Esc</button>
+          <div class="lb-nav-btns">
+            <button id="lb-prev" type="button" class="btn btn-ghost" aria-label="Previous image" title="Previous (Left Arrow)">&lsaquo;</button>
+            <button id="lb-next" type="button" class="btn btn-ghost" aria-label="Next image" title="Next (Right Arrow)">&rsaquo;</button>
+            <button id="lb-close" type="button" class="btn btn-ghost" aria-label="Close">Esc</button>
+          </div>
         </div>
         <div class="lb-actions">
           <button id="lb-open" type="button" class="btn">Open</button>
           <button id="lb-reveal" type="button" class="btn">Show in folder</button>
           <button id="lb-copy" type="button" class="btn">Copy text</button>
         </div>
+        <div id="lb-error" class="lb-error" role="alert" hidden></div>
         <div class="lb-text-label">Extracted text</div>
         <pre id="lb-text" class="lb-text"></pre>
       </aside>

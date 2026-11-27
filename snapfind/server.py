@@ -3,10 +3,12 @@ from __future__ import annotations
 import json
 import mimetypes
 import os
+import sqlite3
 import subprocess
+import tempfile
 import threading
 import webbrowser
-from contextlib import closing
+from concurrent.futures import Future, ThreadPoolExecutor
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -16,58 +18,277 @@ from urllib.parse import parse_qs, urlparse
 from PIL import Image, ImageOps
 
 from . import config, db, indexer
+from .watcher import FolderWatcher
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
+STATIC_ASSETS = {
+    "/": ("index.html", "text/html; charset=utf-8"),
+    "/app.css": ("app.css", "text/css; charset=utf-8"),
+    "/app.js": ("app.js", "application/javascript; charset=utf-8"),
+}
 
 
 class AppState:
-    def __init__(self, db_path: Path | None = None) -> None:
+    def __init__(self, db_path: Path | None = None, port: int = 0) -> None:
         self.db_path = db_path
+        self.port = port
         self.lock = threading.Lock()
+        self.cond = threading.Condition(self.lock)
+        self.stop_event = threading.Event()
         self.indexing = False
+        self.watching = False
+        self.revision = 0
         self.progress: dict[str, Any] | None = None
         self.last_summary: dict[str, Any] | None = None
 
+        self._local = threading.local()
+        self._conns: set[sqlite3.Connection] = set()
+        self._schema_initialized = False
+        self._asset_cache: dict[Path, tuple[int, int, bytes, str]] = {}
+        self._thumb_executor = ThreadPoolExecutor(
+            max_workers=2,
+            thread_name_prefix="snapfind-thumb",
+        )
+        self._thumb_futures: dict[str, Future[Path]] = {}
+        self._watcher: FolderWatcher | None = None
+        self._indexer_thread: threading.Thread | None = None
+        self._closed = False
+
+    def _ensure_schema_locked(self) -> bool:
+        need_init = not self._schema_initialized
+        if need_init:
+            self._schema_initialized = True
+        return need_init
+
+    def get_conn(self) -> sqlite3.Connection:
+        conn = getattr(self._local, "conn", None)
+        if conn is not None:
+            with self.lock:
+                if conn in self._conns and not self._closed:
+                    return conn
+        with self.lock:
+            if self._closed:
+                raise RuntimeError("AppState is closed")
+            need_init = self._ensure_schema_locked()
+            conn = db.connect(self.db_path, init=need_init)
+            self._conns.add(conn)
+        self._local.conn = conn
+        return conn
+
+    def get_static_asset(self, filename: str) -> tuple[bytes, str] | None:
+        path = WEB_DIR / filename
+        try:
+            st = path.stat()
+        except OSError:
+            return None
+        key_meta = (int(st.st_mtime_ns), int(st.st_size))
+        with self.lock:
+            cached = self._asset_cache.get(path)
+            if cached is not None and (cached[0], cached[1]) == key_meta:
+                return cached[2], cached[3]
+        try:
+            data = path.read_bytes()
+        except OSError:
+            return None
+        etag = f'"{key_meta[0]:x}-{key_meta[1]:x}"'
+        with self.lock:
+            self._asset_cache[path] = (key_meta[0], key_meta[1], data, etag)
+        return data, etag
+
+    def _clear_thumb_future(self, key: str, fut: Future[Path]) -> None:
+        with self.lock:
+            if self._thumb_futures.get(key) is fut:
+                self._thumb_futures.pop(key, None)
+
+    def get_or_build_thumb(self, item: dict[str, Any]) -> Path:
+        src = Path(item["path"])
+        key = f"{item['id']}-{int(item['mtime'])}"
+        thumb_file = config.thumbs_dir() / f"{key}.jpg"
+        if thumb_file.is_file():
+            return thumb_file
+
+        with self.lock:
+            if thumb_file.is_file():
+                return thumb_file
+            if self._closed:
+                raise RuntimeError("AppState is closed")
+            fut = self._thumb_futures.get(key)
+            if fut is None:
+                fut = self._thumb_executor.submit(_build_thumb, src, thumb_file)
+                self._thumb_futures[key] = fut
+                fut.add_done_callback(lambda done_fut: self._clear_thumb_future(key, done_fut))
+
+        return fut.result()
+
+    def start_watching(
+        self,
+        poll_interval: float = 1.5,
+        debounce: float = 0.5,
+    ) -> None:
+        with self.lock:
+            if self._closed or self._watcher is not None:
+                return
+            watcher = FolderWatcher(
+                on_change=lambda: self.start_reindex(full=False),
+                poll_interval=poll_interval,
+                debounce=debounce,
+                stop_event=self.stop_event,
+            )
+            self._watcher = watcher
+            self.watching = True
+            self.cond.notify_all()
+        watcher.start()
+
     def start_reindex(self, full: bool = False) -> bool:
         with self.lock:
-            if self.indexing:
+            if self._closed or self.indexing:
                 return False
             self.indexing = True
             self.progress = {"done": 0, "total": 0, "name": ""}
+            self.cond.notify_all()
 
         def _worker() -> None:
             def _on_progress(done: int, total: int, name: str) -> None:
                 with self.lock:
                     self.progress = {"done": done, "total": total, "name": name}
+                    self.cond.notify_all()
 
+            conn: sqlite3.Connection | None = None
             try:
-                with closing(db.connect(self.db_path)) as conn:
-                    summary = indexer.index(full=full, progress=_on_progress, conn=conn)
+                with self.lock:
+                    if self._closed:
+                        return
+                    need_init = self._ensure_schema_locked()
+                    conn = db.connect(self.db_path, init=need_init)
+                    self._conns.add(conn)
+                summary = indexer.index(full=full, progress=_on_progress, conn=conn)
                 with self.lock:
                     self.last_summary = summary
+                    self.revision += 1
             except Exception as exc:
                 with self.lock:
                     self.last_summary = {"error": str(exc)}
             finally:
+                if conn is not None:
+                    with self.lock:
+                        self._conns.discard(conn)
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
                 with self.lock:
                     self.indexing = False
+                    self.cond.notify_all()
 
         t = threading.Thread(target=_worker, daemon=True, name="snapfind-indexer")
+        with self.lock:
+            self._indexer_thread = t
         t.start()
         return True
+
+    def status_snapshot(self, include_folders: bool = True) -> dict[str, Any]:
+        conn = self.get_conn()
+        st = db.stats(conn)
+        folders = config.load()["folders"] if include_folders else None
+        with self.lock:
+            payload: dict[str, Any] = {
+                "indexing": self.indexing,
+                "progress": self.progress,
+                "last_summary": self.last_summary,
+                "total": st["total"],
+                "failed": st["failed"],
+                "last_indexed_at": st["last_indexed_at"],
+                "revision": self.revision,
+                "watching": self.watching,
+            }
+        if folders is not None:
+            payload["folders"] = folders
+        return payload
+
+    def close(self) -> None:
+        with self.lock:
+            if self._closed:
+                return
+            self._closed = True
+            self.watching = False
+            self.stop_event.set()
+            watcher = self._watcher
+            self._watcher = None
+            indexer_thread = self._indexer_thread
+            self.cond.notify_all()
+
+        if watcher is not None:
+            watcher.stop(timeout=2.0)
+
+        self._thumb_executor.shutdown(wait=True, cancel_futures=True)
+
+        if indexer_thread is not None and indexer_thread.is_alive():
+            indexer_thread.join(timeout=2.0)
+
+        with self.lock:
+            conns = list(self._conns)
+            self._conns.clear()
+
+        for conn in conns:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
 
 def _build_thumb(src: Path, dest: Path) -> Path:
     dest.parent.mkdir(parents=True, exist_ok=True)
-    with Image.open(src) as im:
-        im = ImageOps.exif_transpose(im)
-        if im.mode != "RGB":
-            im = im.convert("RGB")
-        im.thumbnail((480, 480), Image.Resampling.LANCZOS)
-        tmp = dest.with_suffix(".tmp.jpg")
-        im.save(tmp, format="JPEG", quality=82)
-        tmp.replace(dest)
-    return dest
+    fd, tmp_name = tempfile.mkstemp(
+        dir=str(dest.parent),
+        prefix=f"{dest.stem}-",
+        suffix=".tmp.jpg",
+    )
+    os.close(fd)
+    tmp_path = Path(tmp_name)
+    try:
+        with Image.open(src) as im:
+            im = ImageOps.exif_transpose(im)
+            if im.mode != "RGB":
+                im = im.convert("RGB")
+            im.thumbnail((480, 480), Image.Resampling.LANCZOS)
+            im.save(tmp_path, format="JPEG", quality=82)
+        tmp_path.replace(dest)
+        return dest
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def _allowed_hosts(port: int) -> set[str]:
+    hosts = {
+        f"127.0.0.1:{port}",
+        f"localhost:{port}",
+        f"[::1]:{port}",
+    }
+    if port == 80:
+        hosts.update({"127.0.0.1", "localhost", "[::1]"})
+    return hosts
+
+
+def _allowed_origins(port: int) -> set[str]:
+    origins = {
+        f"http://127.0.0.1:{port}",
+        f"http://localhost:{port}",
+        f"http://[::1]:{port}",
+    }
+    if port == 80:
+        origins.update({"http://127.0.0.1", "http://localhost", "http://[::1]"})
+    return origins
+
+
+def _etag_matches(header_value: str | None, etag: str) -> bool:
+    if not header_value:
+        return False
+    for raw_token in header_value.split(","):
+        token = raw_token.strip()
+        if token == "*" or token == etag or token == f"W/{etag}":
+            return True
+    return False
 
 
 def _make_handler(state: AppState):
@@ -77,6 +298,39 @@ def _make_handler(state: AppState):
         def log_message(self, format: str, *args: Any) -> None:
             return
 
+        def _validate_host(self) -> bool:
+            host = (self.headers.get("Host") or "").strip().lower()
+            if host not in _allowed_hosts(state.port):
+                self._send_json(HTTPStatus.FORBIDDEN, {"error": "forbidden host"})
+                return False
+            return True
+
+        def _validate_csrf_post(self) -> bool:
+            sec_fetch_site = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+            if sec_fetch_site and sec_fetch_site not in {"same-origin", "none"}:
+                self._send_json(HTTPStatus.FORBIDDEN, {"error": "cross-site request rejected"})
+                return False
+
+            allowed = _allowed_origins(state.port)
+            origin = self.headers.get("Origin")
+            if origin is not None:
+                norm_origin = origin.strip().lower()
+                if norm_origin == "null" or norm_origin not in allowed:
+                    self._send_json(HTTPStatus.FORBIDDEN, {"error": "forbidden origin"})
+                    return False
+                return True
+
+            referer = (self.headers.get("Referer") or "").strip()
+            if not referer:
+                self._send_json(HTTPStatus.FORBIDDEN, {"error": "missing origin or referer"})
+                return False
+            parsed = urlparse(referer)
+            ref_origin = f"{parsed.scheme.lower()}://{parsed.netloc.lower()}"
+            if ref_origin not in allowed:
+                self._send_json(HTTPStatus.FORBIDDEN, {"error": "forbidden referer"})
+                return False
+            return True
+
         def _send_json(self, status: int, payload: Any) -> None:
             body = json.dumps(payload).encode("utf-8")
             self.send_response(status)
@@ -85,6 +339,27 @@ def _make_handler(state: AppState):
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write(body)
+
+        def _send_static(self, filename: str, content_type: str) -> None:
+            asset = state.get_static_asset(filename)
+            if asset is None:
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": "file not found"})
+                return
+            data, etag = asset
+            if _etag_matches(self.headers.get("If-None-Match"), etag):
+                self.send_response(HTTPStatus.NOT_MODIFIED)
+                self.send_header("ETag", etag)
+                self.send_header("Cache-Control", "no-cache")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("ETag", etag)
+            self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+            self.wfile.write(data)
 
         def _send_file(self, path: Path, content_type: str, cache_control: str = "no-store") -> None:
             try:
@@ -112,22 +387,70 @@ def _make_handler(state: AppState):
         def _lookup_item(self, image_id: int | None) -> dict[str, Any] | None:
             if image_id is None:
                 return None
-            with closing(db.connect(state.db_path)) as conn:
-                return db.get(conn, image_id)
+            return db.get(state.get_conn(), image_id)
+
+        def _handle_events(self) -> None:
+            self.close_connection = True
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Connection", "close")
+            self.end_headers()
+
+            try:
+                initial = state.status_snapshot(include_folders=False)
+                last_rev = int(initial["revision"])
+                last_indexing = bool(initial["indexing"])
+                last_progress = initial["progress"]
+                last_watching = bool(initial["watching"])
+
+                self.wfile.write(
+                    f"event: status\ndata: {json.dumps(initial)}\n\n".encode("utf-8")
+                )
+                self.wfile.flush()
+
+                while not state.stop_event.is_set():
+                    with state.cond:
+                        changed = state.cond.wait_for(
+                            lambda: (
+                                state.stop_event.is_set()
+                                or state.revision != last_rev
+                                or state.indexing != last_indexing
+                                or state.progress != last_progress
+                                or state.watching != last_watching
+                            ),
+                            timeout=15.0,
+                        )
+                    if state.stop_event.is_set():
+                        break
+                    if changed:
+                        snap = state.status_snapshot(include_folders=False)
+                        event_name = "update" if snap["revision"] != last_rev else "status"
+                        last_rev = int(snap["revision"])
+                        last_indexing = bool(snap["indexing"])
+                        last_progress = snap["progress"]
+                        last_watching = bool(snap["watching"])
+                        self.wfile.write(
+                            f"event: {event_name}\ndata: {json.dumps(snap)}\n\n".encode("utf-8")
+                        )
+                        self.wfile.flush()
+                    else:
+                        self.wfile.write(b": keepalive\n\n")
+                        self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+                return
 
         def do_GET(self) -> None:
+            if not self._validate_host():
+                return
+
             parsed = urlparse(self.path)
             path = parsed.path
             qs = parse_qs(parsed.query)
 
-            if path == "/":
-                self._send_file(WEB_DIR / "index.html", "text/html; charset=utf-8")
-                return
-            if path == "/app.css":
-                self._send_file(WEB_DIR / "app.css", "text/css; charset=utf-8")
-                return
-            if path == "/app.js":
-                self._send_file(WEB_DIR / "app.js", "application/javascript; charset=utf-8")
+            static_entry = STATIC_ASSETS.get(path)
+            if static_entry is not None:
+                self._send_static(static_entry[0], static_entry[1])
                 return
 
             if path == "/api/search":
@@ -136,30 +459,33 @@ def _make_handler(state: AppState):
                     limit = max(1, min(200, int(qs.get("limit", ["60"])[0])))
                 except ValueError:
                     limit = 60
-                with closing(db.connect(state.db_path)) as conn:
-                    results = db.search(conn, q, limit=limit)
-                    st = db.stats(conn)
+                try:
+                    offset = max(0, int(qs.get("offset", ["0"])[0]))
+                except ValueError:
+                    offset = 0
+                conn = state.get_conn()
+                results, match_total = db.search_page(conn, q, limit=limit, offset=offset)
+                st = db.stats(conn)
                 self._send_json(
                     HTTPStatus.OK,
-                    {"query": q, "results": results, "total": st["total"]},
+                    {
+                        "query": q,
+                        "results": results,
+                        "total": st["total"],
+                        "match_total": match_total,
+                        "limit": limit,
+                        "offset": offset,
+                        "has_more": (offset + len(results)) < match_total,
+                    },
                 )
                 return
 
             if path == "/api/status":
-                with closing(db.connect(state.db_path)) as conn:
-                    st = db.stats(conn)
-                cfg = config.load()
-                with state.lock:
-                    payload = {
-                        "indexing": state.indexing,
-                        "progress": state.progress,
-                        "last_summary": state.last_summary,
-                        "total": st["total"],
-                        "failed": st["failed"],
-                        "last_indexed_at": st["last_indexed_at"],
-                        "folders": cfg["folders"],
-                    }
-                self._send_json(HTTPStatus.OK, payload)
+                self._send_json(HTTPStatus.OK, state.status_snapshot(include_folders=True))
+                return
+
+            if path == "/api/events":
+                self._handle_events()
                 return
 
             if path == "/api/item":
@@ -197,10 +523,8 @@ def _make_handler(state: AppState):
                 if not src.is_file():
                     self._send_json(HTTPStatus.NOT_FOUND, {"error": "file missing"})
                     return
-                thumb_file = config.thumbs_dir() / f"{item['id']}-{int(item['mtime'])}.jpg"
                 try:
-                    if not thumb_file.is_file():
-                        _build_thumb(src, thumb_file)
+                    thumb_file = state.get_or_build_thumb(item)
                     self._send_file(thumb_file, "image/jpeg", cache_control="private, max-age=3600")
                 except Exception:
                     ctype, _ = mimetypes.guess_type(str(src))
@@ -210,6 +534,11 @@ def _make_handler(state: AppState):
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "unknown route"})
 
         def do_POST(self) -> None:
+            if not self._validate_host():
+                return
+            if not self._validate_csrf_post():
+                return
+
             parsed = urlparse(self.path)
             path = parsed.path
             qs = parse_qs(parsed.query)
@@ -225,7 +554,11 @@ def _make_handler(state: AppState):
                 if item is None or not Path(item["path"]).is_file():
                     self._send_json(HTTPStatus.NOT_FOUND, {"error": "not found"})
                     return
-                os.startfile(item["path"])
+                try:
+                    os.startfile(item["path"])
+                except OSError as exc:
+                    self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
+                    return
                 self._send_json(HTTPStatus.OK, {"ok": True})
                 return
 
@@ -234,7 +567,11 @@ def _make_handler(state: AppState):
                 if item is None or not Path(item["path"]).is_file():
                     self._send_json(HTTPStatus.NOT_FOUND, {"error": "not found"})
                     return
-                subprocess.Popen(["explorer", "/select,", os.path.normpath(item["path"])])
+                try:
+                    subprocess.Popen(["explorer", "/select,", os.path.normpath(item["path"])])
+                except OSError as exc:
+                    self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
+                    return
                 self._send_json(HTTPStatus.OK, {"ok": True})
                 return
 
@@ -243,19 +580,40 @@ def _make_handler(state: AppState):
     return Handler
 
 
+class SnapfindHTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(self, server_address: tuple[str, int], handler_cls: type[BaseHTTPRequestHandler], state: AppState) -> None:
+        self.app_state = state
+        super().__init__(server_address, handler_cls)
+
+    def server_close(self) -> None:
+        try:
+            self.app_state.close()
+        finally:
+            super().server_close()
+
+
 def create_server(
     port: int = 8765,
     start_index: bool = False,
     db_path: Path | None = None,
-) -> ThreadingHTTPServer:
+    watch: bool = False,
+    poll_interval: float = 1.5,
+    debounce: float = 0.5,
+) -> SnapfindHTTPServer:
     state = AppState(db_path=db_path)
+    httpd = SnapfindHTTPServer(("127.0.0.1", port), _make_handler(state), state)
+    state.port = httpd.server_address[1]
+    if watch:
+        state.start_watching(poll_interval=poll_interval, debounce=debounce)
     if start_index:
         state.start_reindex(full=False)
-    return ThreadingHTTPServer(("127.0.0.1", port), _make_handler(state))
+    return httpd
 
 
-def serve(port: int = 8765, open_browser: bool = True) -> None:
-    server = create_server(port=port, start_index=True)
+def serve(port: int = 8765, open_browser: bool = True, watch: bool = True) -> None:
+    server = create_server(port=port, start_index=True, watch=watch)
     actual_port = server.server_address[1]
     url = f"http://127.0.0.1:{actual_port}"
     print(f"snapfind ui listening on {url} (Ctrl+C to stop)")

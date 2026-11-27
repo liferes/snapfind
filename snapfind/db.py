@@ -10,14 +10,21 @@ from typing import Any
 from . import config
 
 
-def connect(path: Path | None = None) -> sqlite3.Connection:
+def connect(
+    path: Path | None = None,
+    *,
+    init: bool = True,
+    timeout: float = 10.0,
+) -> sqlite3.Connection:
     db_file = path or config.db_path()
     db_file.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(db_file), check_same_thread=False)
+    conn = sqlite3.connect(str(db_file), timeout=timeout, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA synchronous=NORMAL")
-    init_schema(conn)
+    conn.execute("PRAGMA busy_timeout=5000")
+    if init:
+        init_schema(conn)
     return conn
 
 
@@ -203,17 +210,25 @@ def build_snippet(text: str, terms: list[str], max_len: int = 80) -> tuple[str, 
     return snippet, rel_ranges
 
 
-def search(conn: sqlite3.Connection, q: str, limit: int = 50) -> list[dict[str, Any]]:
+def search_page(
+    conn: sqlite3.Connection,
+    q: str,
+    limit: int = 60,
+    offset: int = 0,
+) -> tuple[list[dict[str, Any]], int]:
+    limit = max(1, int(limit))
+    offset = max(0, int(offset))
     terms = [t for t in q.strip().split() if t]
     if not terms:
+        match_total = int(conn.execute("SELECT COUNT(*) FROM images").fetchone()[0] or 0)
         rows = conn.execute(
             """
             SELECT id, path, mtime, width, height, text
               FROM images
              ORDER BY mtime DESC
-             LIMIT ?
+             LIMIT ? OFFSET ?
             """,
-            (limit,),
+            (limit, offset),
         ).fetchall()
         results: list[dict[str, Any]] = []
         for row in rows:
@@ -230,7 +245,7 @@ def search(conn: sqlite3.Connection, q: str, limit: int = 50) -> list[dict[str, 
                     "matches": matches,
                 }
             )
-        return results
+        return results, match_total
 
     fts_terms = [t for t in terms if len(t) >= 3]
     short_terms = [t for t in terms if len(t) < 3]
@@ -238,28 +253,32 @@ def search(conn: sqlite3.Connection, q: str, limit: int = 50) -> list[dict[str, 
     params: list[Any] = []
     if fts_terms:
         fts_query = " AND ".join('"' + t.replace('"', '""') + '"' for t in fts_terms)
-        sql = (
-            "SELECT i.id, i.path, i.mtime, i.width, i.height, i.text "
+        where_sql = (
             "FROM images_fts f JOIN images i ON i.id = f.rowid "
             "WHERE images_fts MATCH ?"
         )
         params.append(fts_query)
         for st in short_terms:
-            sql += " AND i.text LIKE ? ESCAPE '\\'"
+            where_sql += " AND i.text LIKE ? ESCAPE '\\'"
             params.append(f"%{_escape_like(st)}%")
-        sql += " ORDER BY bm25(images_fts), i.mtime DESC LIMIT ?"
-        params.append(limit)
+        count_sql = f"SELECT COUNT(*) {where_sql}"
+        match_total = int(conn.execute(count_sql, params).fetchone()[0] or 0)
+        sql = (
+            f"SELECT i.id, i.path, i.mtime, i.width, i.height, i.text {where_sql} "
+            "ORDER BY bm25(images_fts), i.mtime DESC LIMIT ? OFFSET ?"
+        )
     else:
         clauses = ["text LIKE ? ESCAPE '\\'" for _ in short_terms]
         params.extend(f"%{_escape_like(st)}%" for st in short_terms)
+        where_sql = f"FROM images WHERE {' AND '.join(clauses)}"
+        count_sql = f"SELECT COUNT(*) {where_sql}"
+        match_total = int(conn.execute(count_sql, params).fetchone()[0] or 0)
         sql = (
-            "SELECT id, path, mtime, width, height, text FROM images "
-            f"WHERE {' AND '.join(clauses)} "
-            "ORDER BY mtime DESC LIMIT ?"
+            f"SELECT id, path, mtime, width, height, text {where_sql} "
+            "ORDER BY mtime DESC LIMIT ? OFFSET ?"
         )
-        params.append(limit)
 
-    rows = conn.execute(sql, params).fetchall()
+    rows = conn.execute(sql, [*params, limit, offset]).fetchall()
     results = []
     for row in rows:
         text = str(row["text"] or "")
@@ -276,4 +295,14 @@ def search(conn: sqlite3.Connection, q: str, limit: int = 50) -> list[dict[str, 
                 "matches": matches,
             }
         )
+    return results, match_total
+
+
+def search(
+    conn: sqlite3.Connection,
+    q: str,
+    limit: int = 50,
+    offset: int = 0,
+) -> list[dict[str, Any]]:
+    results, _ = search_page(conn, q, limit=limit, offset=offset)
     return results

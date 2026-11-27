@@ -55,6 +55,49 @@ class TestDb(unittest.TestCase):
         hits = db.search(self.conn, "")
         self.assertEqual([h["name"] for h in hits], ["new.png", "mid.png", "old.png"])
 
+    def test_search_page_pagination_across_branches(self) -> None:
+        for i in range(1, 8):
+            tag = "timeout" if i <= 5 else "other"
+            code = "42" if i in (1, 2, 3, 6) else "99"
+            db.upsert(
+                self.conn,
+                rf"C:\shots\shot_{i}.png",
+                float(i * 100),
+                100 + i,
+                1280,
+                720,
+                f"Service {tag} code {code} item_{i}",
+            )
+
+        p1, total1 = db.search_page(self.conn, "", limit=3, offset=0)
+        p2, total2 = db.search_page(self.conn, "", limit=3, offset=3)
+        p3, total3 = db.search_page(self.conn, "", limit=3, offset=6)
+        p4, total4 = db.search_page(self.conn, "", limit=3, offset=9)
+        self.assertEqual((total1, total2, total3, total4), (7, 7, 7, 7))
+        self.assertEqual([h["name"] for h in p1], ["shot_7.png", "shot_6.png", "shot_5.png"])
+        self.assertEqual([h["name"] for h in p2], ["shot_4.png", "shot_3.png", "shot_2.png"])
+        self.assertEqual([h["name"] for h in p3], ["shot_1.png"])
+        self.assertEqual(p4, [])
+
+        fts_p1, fts_total = db.search_page(self.conn, "timeout", limit=2, offset=0)
+        fts_p2, fts_total2 = db.search_page(self.conn, "timeout", limit=2, offset=2)
+        fts_p3, _ = db.search_page(self.conn, "timeout", limit=2, offset=4)
+        self.assertEqual((fts_total, fts_total2), (5, 5))
+        self.assertEqual(len(fts_p1) + len(fts_p2) + len(fts_p3), 5)
+
+        short_p1, short_total = db.search_page(self.conn, "42", limit=2, offset=0)
+        short_p2, _ = db.search_page(self.conn, "42", limit=2, offset=2)
+        self.assertEqual(short_total, 4)
+        self.assertEqual([h["name"] for h in short_p1 + short_p2], ["shot_6.png", "shot_3.png", "shot_2.png", "shot_1.png"])
+
+        mix_p1, mix_total = db.search_page(self.conn, "timeout 42", limit=2, offset=0)
+        mix_p2, _ = db.search_page(self.conn, "timeout 42", limit=2, offset=2)
+        self.assertEqual(mix_total, 3)
+        self.assertEqual(len(mix_p1) + len(mix_p2), 3)
+
+        compat = db.search(self.conn, "", limit=2, offset=2)
+        self.assertEqual([h["name"] for h in compat], ["shot_5.png", "shot_4.png"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -45,14 +45,12 @@ class TestIndexer(unittest.TestCase):
         self.assertEqual(s1["skipped"], 0)
         self.assertEqual(sorted(calls), ["bad.png", "one.png"])
 
-        # Second run with unchanged files skips both (including failed one)
         calls.clear()
         s2 = indexer.index(folders=[str(self.shots)], ocr=fake_ocr)
         self.assertEqual(s2["skipped"], 2)
         self.assertEqual(s2["failed"], 0)
         self.assertEqual(calls, [])
 
-        # Modify img1 (size + mtime change) and delete img2
         img1.write_bytes(b"v2-updated-content")
         img2.unlink()
         calls.clear()

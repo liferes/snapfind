@@ -141,7 +141,7 @@ def _cmd_stats(_args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="snapfind",
-        description="Offline Windows screenshot OCR and instant search.",
+        description="Search text inside your Windows screenshots offline.",
     )
     parser.add_argument("--version", action="version", version=f"snapfind {__version__}")
 
@@ -158,7 +158,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_search.add_argument("--open", type=int, metavar="N", help="Open result #N with default viewer")
     p_search.set_defaults(func=_cmd_search)
 
-    p_ui = sub.add_parser("ui", help="Start the local darkroom contact-sheet web UI")
+    p_ui = sub.add_parser("ui", help="Start the local web UI")
     p_ui.add_argument("--port", type=int, default=8765, help="Port to bind on 127.0.0.1 (default 8765)")
     p_ui.add_argument("--no-browser", action="store_true", help="Do not open browser automatically")
     p_ui.set_defaults(func=_cmd_ui)

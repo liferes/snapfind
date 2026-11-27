@@ -7,7 +7,6 @@ from typing import Any
 
 
 def data_dir() -> Path:
-    """Return the snapfind local data directory (outside OneDrive)."""
     override = os.environ.get("SNAPFIND_HOME")
     if override:
         return Path(override).expanduser().resolve()
