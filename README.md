@@ -6,6 +6,8 @@ Nothing goes over the network. No API keys, and nothing leaves your PC. All font
 
 ![snapfind UI preview](docs/preview.png)
 
+[Watch the 21s walkthrough demo (MP4)](docs/demo.mp4)
+
 ## What's in it
 
 Windows handles the OCR locally for PNG, JPEG, BMP, GIF, TIFF, and WebP files. Once indexed, you get a 3-zone offline web UI (left Time and Folders sidebar, date-grouped contact sheet with Dark/Light themes and Comfortable/Compact density, and a docked right inspector plus full-screen lightbox) that watches your folders and pushes updates over Server-Sent Events (`/api/events`). Click any card to inspect extracted text, one-click `Copy image`, `Quick copy` extracted links, emails, paths, codes, UUIDs, or `IP:port` values, or jump straight to the file in Explorer.
