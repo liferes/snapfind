@@ -4,9 +4,7 @@ Search text inside your Windows screenshots from the terminal or a local browser
 
 Nothing goes over the network. No API keys, and nothing leaves your PC. All fonts (`Geist` and `Geist Mono`) are bundled locally in `snapfind/web/fonts/`.
 
-![snapfind UI preview](docs/preview.png)
-
-[Watch the 21s walkthrough demo (MP4)](docs/demo.mp4)
+![snapfind 0.2.0 demo](docs/demo.gif)
 
 ## What's in it
 

@@ -1,4 +1,4 @@
-"""Render a 1280x720 demo video (docs/demo.mp4) showing snapfind 0.2.0 usage."""
+"""Render a 960x540 animated GIF demo (docs/demo.gif) showing snapfind 0.2.0 usage."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from typing import Callable
 from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path(__file__).resolve().parent.parent
-OUT_PATH = ROOT / "docs" / "demo.mp4"
+OUT_PATH = ROOT / "docs" / "demo.gif"
 
 WIDTH = 1280
 HEIGHT = 720
@@ -957,16 +957,10 @@ def main() -> None:
         str(FPS),
         "-i",
         "-",
-        "-c:v",
-        "libx264",
-        "-pix_fmt",
-        "yuv420p",
-        "-crf",
-        "20",
-        "-preset",
-        "medium",
-        "-movflags",
-        "+faststart",
+        "-vf",
+        "fps=12,scale=960:-1:flags=lanczos,split[s0][s1];[s0]palettegen=max_colors=256:stats_mode=diff[p];[s1][p]paletteuse=dither=bayer:bayer_scale=3:diff_mode=rectangle",
+        "-loop",
+        "0",
         str(OUT_PATH),
     ]
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
