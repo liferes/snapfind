@@ -19,7 +19,7 @@
           </svg>
           <span class="brand">snapfind</span>
         </div>
-        <button id="version-btn" type="button" class="version-pill" title="What's new and shortcuts (?)">v0.2.0</button>
+        <button id="version-btn" type="button" class="version-pill" title="What's new and shortcuts (?)">v0.3.0</button>
       </div>
 
       <div class="sidebar-scroll">
@@ -53,7 +53,7 @@
           <button id="live-btn" type="button" class="btn btn-live is-live" aria-pressed="true" title="Toggle live auto-refresh">Live</button>
           <button id="rescan-btn" type="button" class="btn">Rescan</button>
           <button id="theme-btn" type="button" class="btn btn-icon" title="Switch color theme" aria-label="Switch color theme">Light</button>
-          <button id="help-btn" type="button" class="btn btn-icon" title="Shortcuts and 0.2.0 changelog (?)" aria-label="Shortcuts and changelog">?</button>
+          <button id="help-btn" type="button" class="btn btn-icon" title="Shortcuts and 0.3.0 changelog (?)" aria-label="Shortcuts and changelog">?</button>
         </div>
       </div>
     </aside>
@@ -200,21 +200,21 @@
     <div class="info-dialog">
       <div class="info-head">
         <div>
-          <h2 id="info-title" class="info-title">snapfind 0.2.0</h2>
+          <h2 id="info-title" class="info-title">snapfind 0.3.0</h2>
           <p class="info-sub">Local offline screenshot search</p>
         </div>
         <button id="info-close" type="button" class="btn btn-ghost" aria-label="Close">Esc</button>
       </div>
       <div class="info-body">
         <section class="info-section">
-          <h3>What's new in 0.2.0</h3>
+          <h3>What's new in 0.3.0</h3>
           <ul class="info-list">
-            <li>Three-zone studio layout with sidebar Time/Folders navigation, date-grouped gallery, and docked inspector.</li>
-            <li>Copy image button in the inspector, lightbox, and card hover actions (writes DIB and PNG to the clipboard).</li>
-            <li>Date filter (Today, Past 7 days, Past 30 days) and watched-folder filter synced with the URL.</li>
-            <li>Quick copy chips for extracted links, emails, Windows paths, ticket IDs, UUIDs, and IP:port strings.</li>
-            <li>Background system tray mode via snapfind tray and snapfind-tray.bat with no open terminal window.</li>
-            <li>Paginated results (24, 60, 120 per page) and live folder watching over Server-Sent Events.</li>
+            <li>Replaced backtracking email extraction regex with a bounded linear pattern so long text inputs never stall OCR or item inspection.</li>
+            <li>Stripped NUL bytes in search queries and added explicit SQLite query error handling to keep HTTP connections healthy.</li>
+            <li>Added a bounded SQLite connection pool returned on request completion so short-lived HTTP calls never leak file handles.</li>
+            <li>Indexer now retries transient OCR failures while keeping previously indexed text searchable.</li>
+            <li>Skipped files vanishing mid-scan without aborting, and preserved indexed entries when a configured folder is temporarily offline.</li>
+            <li>Atomic config writes and explicit corrupted-config errors instead of silently resetting configured folders.</li>
           </ul>
         </section>
         <section class="info-section">

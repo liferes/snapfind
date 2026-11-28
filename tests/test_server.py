@@ -93,7 +93,7 @@ class TestServer(unittest.TestCase):
 
         with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/api/status") as resp:
             st = json.loads(resp.read().decode("utf-8"))
-        self.assertEqual(st["version"], "0.2.0")
+        self.assertEqual(st["version"], "0.3.0")
 
         st_fav, _, _ = self._raw_request("GET", "/favicon.ico", {"Host": f"127.0.0.1:{self.port}"})
         self.assertEqual(st_fav, 204)
@@ -381,6 +381,38 @@ class TestServer(unittest.TestCase):
         self.assertEqual(st_ok, 200)
         self.assertEqual(json.loads(body_ok)["ok"], True)
         mock_copy.assert_called_once_with(str(p_today))
+
+    def test_nul_byte_in_query_does_not_drop_connection(self) -> None:
+        st, _, body = self._raw_request(
+            "GET",
+            "/api/search?q=test%00drop",
+            {"Host": f"127.0.0.1:{self.port}"},
+        )
+        self.assertEqual(st, 200)
+        data = json.loads(body)
+        self.assertIn("results", data)
+
+    def test_short_lived_requests_do_not_leak_sqlite_connections(self) -> None:
+        fresh_server = server.create_server(port=0, start_index=False, watch=False)
+        fresh_port = fresh_server.server_address[1]
+        fresh_thread = threading.Thread(target=fresh_server.serve_forever, daemon=True)
+        fresh_thread.start()
+        try:
+            for i in range(25):
+                conn = http.client.HTTPConnection("127.0.0.1", fresh_port, timeout=5)
+                try:
+                    conn.request("GET", f"/api/search?q=6600&n={i}", headers={"Connection": "close"})
+                    resp = conn.getresponse()
+                    self.assertEqual(resp.status, 200)
+                    resp.read()
+                finally:
+                    conn.close()
+            self.assertLessEqual(len(fresh_server.app_state._conns), fresh_server.app_state._max_idle)
+        finally:
+            fresh_server.shutdown()
+            fresh_server.server_close()
+            fresh_thread.join(timeout=2)
+            self.assertEqual(len(fresh_server.app_state._conns), 0)
 
 
 if __name__ == "__main__":

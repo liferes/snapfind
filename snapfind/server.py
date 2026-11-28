@@ -48,6 +48,8 @@ class AppState:
 
         self._local = threading.local()
         self._conns: set[sqlite3.Connection] = set()
+        self._idle: list[sqlite3.Connection] = []
+        self._max_idle = 4
         self._schema_initialized = False
         self._asset_cache: dict[Path, tuple[int, int, bytes, str]] = {}
         self._thumb_executor = ThreadPoolExecutor(
@@ -74,11 +76,33 @@ class AppState:
         with self.lock:
             if self._closed:
                 raise RuntimeError("AppState is closed")
-            need_init = self._ensure_schema_locked()
-            conn = db.connect(self.db_path, init=need_init)
-            self._conns.add(conn)
+            if self._idle:
+                conn = self._idle.pop()
+            else:
+                need_init = self._ensure_schema_locked()
+                conn = db.connect(self.db_path, init=need_init)
+                self._conns.add(conn)
         self._local.conn = conn
         return conn
+
+    def release_conn(self) -> None:
+        conn = getattr(self._local, "conn", None)
+        if conn is None:
+            return
+        self._local.conn = None
+        close_now = False
+        with self.lock:
+            if conn in self._conns:
+                if not self._closed and len(self._idle) < self._max_idle:
+                    self._idle.append(conn)
+                else:
+                    self._conns.discard(conn)
+                    close_now = True
+        if close_now:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
     def get_static_asset(self, filename: str) -> tuple[bytes, str] | None:
         path = WEB_DIR / filename
@@ -194,7 +218,14 @@ class AppState:
     def status_snapshot(self, include_folders: bool = True) -> dict[str, Any]:
         conn = self.get_conn()
         st = db.stats(conn)
-        folders = config.load()["folders"] if include_folders else None
+        folders: list[str] | None = None
+        config_error: str | None = None
+        if include_folders:
+            try:
+                folders = config.load()["folders"]
+            except config.ConfigError as exc:
+                folders = []
+                config_error = str(exc)
         with self.lock:
             payload: dict[str, Any] = {
                 "version": __version__,
@@ -209,6 +240,8 @@ class AppState:
             }
         if folders is not None:
             payload["folders"] = folders
+        if config_error is not None:
+            payload["config_error"] = config_error
         return payload
 
     def close(self) -> None:
@@ -234,6 +267,7 @@ class AppState:
         with self.lock:
             conns = list(self._conns)
             self._conns.clear()
+            self._idle.clear()
 
         for conn in conns:
             try:
@@ -315,6 +349,12 @@ def _etag_matches(header_value: str | None, etag: str) -> bool:
 def _make_handler(state: AppState):
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
+
+        def finish(self) -> None:
+            try:
+                state.release_conn()
+            finally:
+                super().finish()
 
         def log_message(self, format: str, *args: Any) -> None:
             return
@@ -482,10 +522,10 @@ def _make_handler(state: AppState):
                 return
 
             if path == "/api/search":
-                q = qs.get("q", [""])[0]
-                days = qs.get("days", [""])[0].strip().lower()
-                raw_since = qs.get("since", [""])[0].strip()
-                folder = qs.get("folder", [""])[0].strip()
+                q = qs.get("q", [""])[0].replace("\x00", "")
+                days = qs.get("days", [""])[0].replace("\x00", "").strip().lower()
+                raw_since = qs.get("since", [""])[0].replace("\x00", "").strip()
+                folder = qs.get("folder", [""])[0].replace("\x00", "").strip()
                 since = _resolve_since(days, raw_since)
                 try:
                     limit = max(1, min(200, int(qs.get("limit", ["60"])[0])))
@@ -496,15 +536,19 @@ def _make_handler(state: AppState):
                 except ValueError:
                     offset = 0
                 conn = state.get_conn()
-                results, match_total = db.search_page(
-                    conn,
-                    q,
-                    limit=limit,
-                    offset=offset,
-                    since=since,
-                    folder=folder or None,
-                )
-                st = db.stats(conn)
+                try:
+                    results, match_total = db.search_page(
+                        conn,
+                        q,
+                        limit=limit,
+                        offset=offset,
+                        since=since,
+                        folder=folder or None,
+                    )
+                    st = db.stats(conn)
+                except (ValueError, sqlite3.Error):
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "invalid query"})
+                    return
                 self._send_json(
                     HTTPStatus.OK,
                     {

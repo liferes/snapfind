@@ -47,9 +47,9 @@ class TestIndexer(unittest.TestCase):
 
         calls.clear()
         s2 = indexer.index(folders=[str(self.shots)], ocr=fake_ocr)
-        self.assertEqual(s2["skipped"], 2)
-        self.assertEqual(s2["failed"], 0)
-        self.assertEqual(calls, [])
+        self.assertEqual(s2["skipped"], 1)
+        self.assertEqual(s2["failed"], 1)
+        self.assertEqual(calls, ["bad.png"])
 
         img1.write_bytes(b"v2-updated-content")
         img2.unlink()
@@ -63,6 +63,51 @@ class TestIndexer(unittest.TestCase):
             hits = db.search(conn, "v2-updated-content")
             self.assertEqual(len(hits), 1)
             self.assertEqual(db.stats(conn)["total"], 1)
+
+    def test_transient_ocr_failure_preserves_text_and_recovers(self) -> None:
+        img = self.shots / "keep.png"
+        img.write_bytes(b"v1")
+        indexer.index(folders=[str(self.shots)], ocr=lambda p: ("important invoice", 400, 300))
+
+        img.write_bytes(b"v2-transient")
+        s_fail = indexer.index(
+            folders=[str(self.shots)],
+            ocr=lambda p: (_ for _ in ()).throw(RuntimeError("transient error")),
+        )
+        self.assertEqual(s_fail["failed"], 1)
+        with closing(db.connect()) as conn:
+            self.assertEqual(len(db.search(conn, "invoice")), 1)
+            self.assertEqual(db.stats(conn)["failed"], 1)
+
+        s_ok = indexer.index(folders=[str(self.shots)], ocr=lambda p: ("updated invoice", 400, 300))
+        self.assertEqual(s_ok["updated"], 1)
+        self.assertEqual(s_ok["failed"], 0)
+        with closing(db.connect()) as conn:
+            self.assertEqual(len(db.search(conn, "updated invoice")), 1)
+            self.assertEqual(db.stats(conn)["failed"], 0)
+
+    def test_vanished_file_and_unavailable_folder_are_safe(self) -> None:
+        vanish = self.shots / "vanish.png"
+        stay = self.shots / "stay.png"
+        vanish.write_bytes(b"temp")
+        stay.write_bytes(b"stay")
+
+        def ocr_with_vanish(path: str) -> tuple[str, int, int]:
+            p = Path(path)
+            if p.name == "vanish.png":
+                p.unlink()
+                raise FileNotFoundError(path)
+            return "stay text", 100, 100
+
+        summary = indexer.index(folders=[str(self.shots)], ocr=ocr_with_vanish)
+        self.assertEqual(summary["added"], 1)
+        self.assertEqual(summary["failed"], 0)
+
+        missing_folder = str(self.root / "unplugged-drive")
+        summary2 = indexer.index(folders=[missing_folder], ocr=lambda p: ("x", 1, 1))
+        self.assertEqual(summary2["removed"], 0)
+        with closing(db.connect()) as conn:
+            self.assertEqual(len(db.search(conn, "stay text")), 1)
 
 
 if __name__ == "__main__":

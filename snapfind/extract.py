@@ -3,7 +3,9 @@ from __future__ import annotations
 import re
 
 _URL_RE = re.compile(r"""https?://[^\s<>'"`)\]]+""", re.IGNORECASE)
-_EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
+_EMAIL_RE = re.compile(
+    r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9][A-Za-z0-9._%+-]{0,63}@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,24}\b"
+)
 _PATH_RE = re.compile(
     r"""(?:[A-Za-z]:\\|%[A-Za-z0-9_]+%\\)[^\s<>'"|*?\r\n]+"""
 )
@@ -53,13 +55,14 @@ def extract_entities(text: str, max_items: int = 10) -> list[dict[str, str]]:
             _add("url", val)
             urls_lower.append(val.lower())
 
-    for m in _EMAIL_RE.finditer(text):
-        val = m.group(0)
-        low = val.lower()
-        if any(low in u for u in urls_lower):
-            continue
-        _add("email", val)
-        paths_emails_lower.append(low)
+    if "@" in text:
+        for m in _EMAIL_RE.finditer(text):
+            val = m.group(0)
+            low = val.lower()
+            if any(low in u for u in urls_lower):
+                continue
+            _add("email", val)
+            paths_emails_lower.append(low)
 
     for m in _PATH_RE.finditer(text):
         val = m.group(0).rstrip(".,;:)]")

@@ -4,7 +4,7 @@ Search text inside your Windows screenshots from the terminal or a local browser
 
 Nothing goes over the network. No API keys, and nothing leaves your PC. All fonts (`Geist` and `Geist Mono`) are bundled locally in `snapfind/web/fonts/`.
 
-![snapfind 0.2.0 demo](docs/demo.gif)
+![snapfind demo](docs/demo.gif)
 
 ## What's in it
 
@@ -52,14 +52,14 @@ Pass `--full` to `index` if you want to re-OCR files that haven't changed. Other
 | Key | Action |
 | --- | --- |
 | `/` | Focus search box |
-| `?` | Open 0.2.0 changelog and shortcuts |
+| `?` | Open 0.3.0 changelog and shortcuts |
 | `ArrowLeft` / `ArrowRight` / `ArrowUp` / `ArrowDown` | Move across cards |
 | `Enter` | Open selected screenshot full screen |
 | `ArrowLeft` / `ArrowRight` (in lightbox) | Step to previous or next hit |
 | `[` / `]` | Previous or next page |
 | `Esc` | Close modal or inspector, or clear/blur search |
 
-See [CHANGELOG.md](CHANGELOG.md) for the full list of `0.2.0` changes.
+See [CHANGELOG.md](CHANGELOG.md) for the full list of `0.3.0` changes.
 
 ## Where your data stays
 

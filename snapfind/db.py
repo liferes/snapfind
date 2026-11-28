@@ -233,6 +233,9 @@ def search_page(
 ) -> tuple[list[dict[str, Any]], int]:
     limit = max(1, int(limit))
     offset = max(0, int(offset))
+    q = q.replace("\x00", "")
+    if folder:
+        folder = folder.replace("\x00", "")
     terms = [t for t in q.strip().split() if t]
 
     extra_clauses: list[str] = []

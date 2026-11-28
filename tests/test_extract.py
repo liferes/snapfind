@@ -32,6 +32,15 @@ class TestExtract(unittest.TestCase):
         many = " ".join(f"ORD-{1000 + i}" for i in range(20))
         self.assertEqual(len(extract_entities(many, max_items=5)), 5)
 
+    def test_long_dot_and_plus_runs_do_not_backtrack_quadratically(self) -> None:
+        import time
+
+        payload = ("a." * 20000) + " end"
+        t0 = time.perf_counter()
+        self.assertEqual(extract_entities(payload), [])
+        elapsed = time.perf_counter() - t0
+        self.assertLess(elapsed, 0.5)
+
 
 if __name__ == "__main__":
     unittest.main()

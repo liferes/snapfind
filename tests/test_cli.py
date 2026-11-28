@@ -1,10 +1,13 @@
 import contextlib
 import io
+import os
+import tempfile
 import threading
 import unittest
+from pathlib import Path
 from unittest import mock
 
-from snapfind import __version__, cli, server
+from snapfind import __version__, cli, config, server
 
 
 class TestCli(unittest.TestCase):
@@ -55,6 +58,26 @@ class TestCli(unittest.TestCase):
 
         self.assertIn("already running", buf.getvalue())
         mock_open.assert_called_once_with(f"http://127.0.0.1:{port}")
+
+    def test_corrupted_config_raises_and_cli_exits_nonzero(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            old = os.environ.get("SNAPFIND_HOME")
+            os.environ["SNAPFIND_HOME"] = tmp
+            try:
+                cfg_file = Path(tmp) / "config.json"
+                cfg_file.write_text("{broken json", encoding="utf-8")
+                with self.assertRaises(config.ConfigError):
+                    config.load()
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    rc = cli.main(["folders"])
+                self.assertEqual(rc, 1)
+                self.assertIn("Corrupted config file", err.getvalue())
+            finally:
+                if old is None:
+                    os.environ.pop("SNAPFIND_HOME", None)
+                else:
+                    os.environ["SNAPFIND_HOME"] = old
 
 
 if __name__ == "__main__":

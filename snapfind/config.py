@@ -2,8 +2,13 @@ from __future__ import annotations
 
 import json
 import os
+import tempfile
 from pathlib import Path
 from typing import Any
+
+
+class ConfigError(ValueError):
+    """Raised when config.json exists but cannot be parsed or is malformed."""
 
 
 def data_dir() -> Path:
@@ -56,11 +61,15 @@ def load() -> dict[str, Any]:
     if path.is_file():
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
-            folders = raw.get("folders")
-            if isinstance(folders, list):
-                return {"folders": [str(f) for f in folders if isinstance(f, str)]}
-        except (OSError, json.JSONDecodeError):
-            pass
+        except (OSError, json.JSONDecodeError) as exc:
+            raise ConfigError(
+                f"Corrupted config file at {path}: {exc}. Fix or delete it to reset."
+            ) from None
+        if not isinstance(raw, dict) or not isinstance(raw.get("folders"), list):
+            raise ConfigError(
+                f"Invalid config file at {path}: expected a JSON object with a 'folders' list."
+            )
+        return {"folders": [str(f) for f in raw["folders"] if isinstance(f, str)]}
     return {"folders": default_folders()}
 
 
@@ -68,7 +77,16 @@ def save(cfg: dict[str, Any]) -> None:
     d = data_dir()
     d.mkdir(parents=True, exist_ok=True)
     payload = {"folders": [str(f) for f in cfg.get("folders", [])]}
-    config_path().write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    text = json.dumps(payload, indent=2) + "\n"
+    fd, tmp_name = tempfile.mkstemp(dir=str(d), prefix="config-", suffix=".tmp")
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        tmp_path.replace(config_path())
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
 
 
 def add_folder(folder: str) -> tuple[dict[str, Any], bool]:

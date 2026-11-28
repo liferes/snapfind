@@ -48,12 +48,18 @@ def index(
 
     try:
         files = walk_images(target_folders)
-        existing_rows = active_conn.execute("SELECT path, mtime, size FROM images").fetchall()
+        existing_rows = active_conn.execute(
+            "SELECT path, mtime, size, width, height, text, error FROM images"
+        ).fetchall()
         existing_map = {
             os.path.normcase(os.path.realpath(str(r["path"]))): (
                 str(r["path"]),
                 float(r["mtime"]),
                 int(r["size"]),
+                int(r["width"] or 0),
+                int(r["height"] or 0),
+                str(r["text"] or ""),
+                r["error"],
             )
             for r in existing_rows
         }
@@ -66,10 +72,14 @@ def index(
         existing_paths: set[str] = set()
 
         for idx, file_path in enumerate(files, start=1):
+            try:
+                stat = file_path.stat()
+            except OSError:
+                continue
+
             path_str = str(file_path)
             existing_paths.add(path_str)
             norm = os.path.normcase(os.path.realpath(path_str))
-            stat = file_path.stat()
             mtime = float(stat.st_mtime)
             size = int(stat.st_size)
 
@@ -77,6 +87,7 @@ def index(
             if (
                 not full
                 and prev is not None
+                and prev[6] is None
                 and abs(prev[1] - mtime) < 1e-6
                 and prev[2] == size
             ):
@@ -105,19 +116,26 @@ def index(
                 else:
                     updated += 1
             except Exception as exc:
+                if not file_path.is_file():
+                    existing_paths.discard(path_str)
+                    continue
                 failed += 1
+                keep_text = prev[5] if prev is not None else ""
+                keep_w = prev[3] if prev is not None else 0
+                keep_h = prev[4] if prev is not None else 0
                 db.upsert(
                     active_conn,
                     path=path_str,
                     mtime=mtime,
                     size=size,
-                    width=0,
-                    height=0,
-                    text="",
+                    width=keep_w,
+                    height=keep_h,
+                    text=keep_text,
                     error=str(exc) or exc.__class__.__name__,
                 )
 
-        removed = db.delete_missing(active_conn, existing_paths, target_folders)
+        available_folders = [f for f in target_folders if Path(f).is_dir()]
+        removed = db.delete_missing(active_conn, existing_paths, available_folders)
         return {
             "scanned": total,
             "added": added,

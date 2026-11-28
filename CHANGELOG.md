@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.0
+
+### Reliability and resilience
+- Replaced `_EMAIL_RE` with a bounded linear pattern plus `@` guard in `extract.py` to eliminate quadratic backtracking on long OCR strings.
+- Stripped NUL bytes (`%00`) in search/filter inputs (`db.py`, `server.py`) and caught SQLite query errors cleanly (`400`) instead of dropping request threads.
+- Switched HTTP SQLite connections in `AppState` to a bounded reusable idle pool released on every request completion instead of leaking one connection per request.
+- Updated `indexer.index()` to preserve existing text/dimensions during transient OCR errors and retry failed images on subsequent scans.
+- Guarded mid-scan vanished files (`stat()` / `is_file()`) so a deleted screenshot no longer aborts the whole index pass.
+- Skipped `delete_missing()` for temporarily offline/unmounted folders so their indexed entries stay intact.
+- Made `config.save()` atomic and raised an explicit `ConfigError` on corrupted/truncated `config.json` instead of silently resetting configured folders.
+
 ## 0.2.0
 
 ### Server and reliability
