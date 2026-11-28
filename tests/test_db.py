@@ -98,6 +98,21 @@ class TestDb(unittest.TestCase):
         compat = db.search(self.conn, "", limit=2, offset=2)
         self.assertEqual([h["name"] for h in compat], ["shot_5.png", "shot_4.png"])
 
+    def test_since_and_folder_filters_across_all_branches(self) -> None:
+        db.upsert(self.conn, r"C:\shots\today.png", 1000.0, 10, 100, 100, "timeout 42 recent")
+        db.upsert(self.conn, r"C:\shots\old.png", 100.0, 10, 100, 100, "timeout 42 archive")
+        db.upsert(self.conn, r"C:\shots2\sibling.png", 1000.0, 10, 100, 100, "timeout 42 sibling")
+
+        for query in ("", "timeout", "42", "timeout 42"):
+            hits, total = db.search_page(
+                self.conn,
+                query,
+                since=500.0,
+                folder=r"C:\shots",
+            )
+            self.assertEqual(total, 1, f"failed for query={query!r}")
+            self.assertEqual([h["name"] for h in hits], ["today.png"])
+
 
 if __name__ == "__main__":
     unittest.main()

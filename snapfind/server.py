@@ -7,8 +7,11 @@ import sqlite3
 import subprocess
 import tempfile
 import threading
+import time
+import urllib.request
 import webbrowser
 from concurrent.futures import Future, ThreadPoolExecutor
+from datetime import datetime
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -17,7 +20,7 @@ from urllib.parse import parse_qs, urlparse
 
 from PIL import Image, ImageOps
 
-from . import config, db, indexer
+from . import __version__, clipboard, config, db, extract, indexer
 from .watcher import FolderWatcher
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
@@ -25,6 +28,8 @@ STATIC_ASSETS = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.css": ("app.css", "text/css; charset=utf-8"),
     "/app.js": ("app.js", "application/javascript; charset=utf-8"),
+    "/fonts/geist.woff2": ("fonts/geist.woff2", "font/woff2"),
+    "/fonts/geist-mono.woff2": ("fonts/geist-mono.woff2", "font/woff2"),
 }
 
 
@@ -192,6 +197,7 @@ class AppState:
         folders = config.load()["folders"] if include_folders else None
         with self.lock:
             payload: dict[str, Any] = {
+                "version": __version__,
                 "indexing": self.indexing,
                 "progress": self.progress,
                 "last_summary": self.last_summary,
@@ -279,6 +285,21 @@ def _allowed_origins(port: int) -> set[str]:
     if port == 80:
         origins.update({"http://127.0.0.1", "http://localhost", "http://[::1]"})
     return origins
+
+
+def _resolve_since(days: str, raw_since: str) -> float | None:
+    if raw_since:
+        try:
+            val = float(raw_since)
+            if val > 0:
+                return val
+        except ValueError:
+            pass
+    if days == "today":
+        return datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+    if days in ("7", "30"):
+        return time.time() - int(days) * 86400
+    return None
 
 
 def _etag_matches(header_value: str | None, etag: str) -> bool:
@@ -453,8 +474,19 @@ def _make_handler(state: AppState):
                 self._send_static(static_entry[0], static_entry[1])
                 return
 
+            if path == "/favicon.ico":
+                self.send_response(HTTPStatus.NO_CONTENT)
+                self.send_header("Content-Length", "0")
+                self.send_header("Cache-Control", "public, max-age=86400")
+                self.end_headers()
+                return
+
             if path == "/api/search":
                 q = qs.get("q", [""])[0]
+                days = qs.get("days", [""])[0].strip().lower()
+                raw_since = qs.get("since", [""])[0].strip()
+                folder = qs.get("folder", [""])[0].strip()
+                since = _resolve_since(days, raw_since)
                 try:
                     limit = max(1, min(200, int(qs.get("limit", ["60"])[0])))
                 except ValueError:
@@ -464,12 +496,21 @@ def _make_handler(state: AppState):
                 except ValueError:
                     offset = 0
                 conn = state.get_conn()
-                results, match_total = db.search_page(conn, q, limit=limit, offset=offset)
+                results, match_total = db.search_page(
+                    conn,
+                    q,
+                    limit=limit,
+                    offset=offset,
+                    since=since,
+                    folder=folder or None,
+                )
                 st = db.stats(conn)
                 self._send_json(
                     HTTPStatus.OK,
                     {
                         "query": q,
+                        "days": days,
+                        "folder": folder,
                         "results": results,
                         "total": st["total"],
                         "match_total": match_total,
@@ -494,6 +535,7 @@ def _make_handler(state: AppState):
                     self._send_json(HTTPStatus.NOT_FOUND, {"error": "not found"})
                     return
                 item["name"] = os.path.basename(item["path"])
+                item["entities"] = extract.extract_entities(str(item.get("text") or ""))
                 self._send_json(HTTPStatus.OK, item)
                 return
 
@@ -575,6 +617,19 @@ def _make_handler(state: AppState):
                 self._send_json(HTTPStatus.OK, {"ok": True})
                 return
 
+            if path == "/api/copy-image":
+                item = self._lookup_item(self._parse_id(qs))
+                if item is None or not Path(item["path"]).is_file():
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": "not found"})
+                    return
+                try:
+                    clipboard.copy_image(item["path"])
+                except Exception as exc:
+                    self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
+                    return
+                self._send_json(HTTPStatus.OK, {"ok": True})
+                return
+
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "unknown route"})
 
     return Handler
@@ -612,17 +667,46 @@ def create_server(
     return httpd
 
 
+def is_running_on_port(port: int, timeout: float = 0.6) -> bool:
+    if port <= 0:
+        return False
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{port}/api/status",
+        headers={"Host": f"127.0.0.1:{port}"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            if resp.status != 200:
+                return False
+            data = json.loads(resp.read().decode("utf-8"))
+            return "total" in data and "revision" in data
+    except Exception:
+        return False
+
+
 def serve(port: int = 8765, open_browser: bool = True, watch: bool = True) -> None:
+    if port > 0 and is_running_on_port(port):
+        url = f"http://127.0.0.1:{port}"
+        print(f"snapfind ui is already running on {url}")
+        if open_browser:
+            webbrowser.open(url)
+        return
+
     server = create_server(port=port, start_index=True, watch=watch)
     actual_port = server.server_address[1]
     url = f"http://127.0.0.1:{actual_port}"
     print(f"snapfind ui listening on {url} (Ctrl+C to stop)")
+    timer: threading.Timer | None = None
     if open_browser:
-        webbrowser.open(url)
+        timer = threading.Timer(0.2, webbrowser.open, args=(url,))
+        timer.daemon = True
+        timer.start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
+        if timer is not None:
+            timer.cancel()
         server.shutdown()
         server.server_close()

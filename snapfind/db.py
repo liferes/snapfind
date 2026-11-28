@@ -210,25 +210,61 @@ def build_snippet(text: str, terms: list[str], max_len: int = 80) -> tuple[str, 
     return snippet, rel_ranges
 
 
+def _folder_prefixes(folder: str) -> list[str]:
+    candidates = [os.path.abspath(folder)]
+    if os.path.exists(folder):
+        real = os.path.realpath(folder)
+        if os.path.normcase(real) != os.path.normcase(candidates[0]):
+            candidates.append(real)
+    prefixes: list[str] = []
+    for cand in candidates:
+        cleaned = cand.rstrip("\\/")
+        prefixes.append((cleaned + os.sep) if cleaned else os.sep)
+    return prefixes
+
+
 def search_page(
     conn: sqlite3.Connection,
     q: str,
     limit: int = 60,
     offset: int = 0,
+    since: float | None = None,
+    folder: str | None = None,
 ) -> tuple[list[dict[str, Any]], int]:
     limit = max(1, int(limit))
     offset = max(0, int(offset))
     terms = [t for t in q.strip().split() if t]
+
+    extra_clauses: list[str] = []
+    extra_params: list[Any] = []
+    if since is not None:
+        extra_clauses.append("i.mtime >= ?")
+        extra_params.append(float(since))
+    if folder:
+        prefixes = _folder_prefixes(folder)
+        if len(prefixes) == 1:
+            extra_clauses.append("LOWER(i.path) LIKE LOWER(?) ESCAPE '\\'")
+            extra_params.append(f"{_escape_like(prefixes[0])}%")
+        else:
+            extra_clauses.append(
+                "(" + " OR ".join("LOWER(i.path) LIKE LOWER(?) ESCAPE '\\'" for _ in prefixes) + ")"
+            )
+            extra_params.extend(f"{_escape_like(p)}%" for p in prefixes)
+
     if not terms:
-        match_total = int(conn.execute("SELECT COUNT(*) FROM images").fetchone()[0] or 0)
+        where_sql = f"WHERE {' AND '.join(extra_clauses)}" if extra_clauses else ""
+        match_total = int(
+            conn.execute(f"SELECT COUNT(*) FROM images i {where_sql}", extra_params).fetchone()[0] or 0
+        )
         rows = conn.execute(
-            """
-            SELECT id, path, mtime, width, height, text
-              FROM images
-             ORDER BY mtime DESC
+            f"""
+            SELECT i.id, i.path, i.mtime, i.width, i.height, i.text
+              FROM images i
+              {where_sql}
+             ORDER BY i.mtime DESC
              LIMIT ? OFFSET ?
             """,
-            (limit, offset),
+            [*extra_params, limit, offset],
         ).fetchall()
         results: list[dict[str, Any]] = []
         for row in rows:
@@ -253,14 +289,14 @@ def search_page(
     params: list[Any] = []
     if fts_terms:
         fts_query = " AND ".join('"' + t.replace('"', '""') + '"' for t in fts_terms)
-        where_sql = (
-            "FROM images_fts f JOIN images i ON i.id = f.rowid "
-            "WHERE images_fts MATCH ?"
-        )
+        where_parts = ["images_fts MATCH ?"]
         params.append(fts_query)
         for st in short_terms:
-            where_sql += " AND i.text LIKE ? ESCAPE '\\'"
+            where_parts.append("i.text LIKE ? ESCAPE '\\'")
             params.append(f"%{_escape_like(st)}%")
+        where_parts.extend(extra_clauses)
+        params.extend(extra_params)
+        where_sql = f"FROM images_fts f JOIN images i ON i.id = f.rowid WHERE {' AND '.join(where_parts)}"
         count_sql = f"SELECT COUNT(*) {where_sql}"
         match_total = int(conn.execute(count_sql, params).fetchone()[0] or 0)
         sql = (
@@ -268,14 +304,16 @@ def search_page(
             "ORDER BY bm25(images_fts), i.mtime DESC LIMIT ? OFFSET ?"
         )
     else:
-        clauses = ["text LIKE ? ESCAPE '\\'" for _ in short_terms]
+        clauses = ["i.text LIKE ? ESCAPE '\\'" for _ in short_terms]
         params.extend(f"%{_escape_like(st)}%" for st in short_terms)
-        where_sql = f"FROM images WHERE {' AND '.join(clauses)}"
+        clauses.extend(extra_clauses)
+        params.extend(extra_params)
+        where_sql = f"FROM images i WHERE {' AND '.join(clauses)}"
         count_sql = f"SELECT COUNT(*) {where_sql}"
         match_total = int(conn.execute(count_sql, params).fetchone()[0] or 0)
         sql = (
-            f"SELECT id, path, mtime, width, height, text {where_sql} "
-            "ORDER BY mtime DESC LIMIT ? OFFSET ?"
+            f"SELECT i.id, i.path, i.mtime, i.width, i.height, i.text {where_sql} "
+            "ORDER BY i.mtime DESC LIMIT ? OFFSET ?"
         )
 
     rows = conn.execute(sql, [*params, limit, offset]).fetchall()
@@ -303,6 +341,8 @@ def search(
     q: str,
     limit: int = 50,
     offset: int = 0,
+    since: float | None = None,
+    folder: str | None = None,
 ) -> list[dict[str, Any]]:
-    results, _ = search_page(conn, q, limit=limit, offset=offset)
+    results, _ = search_page(conn, q, limit=limit, offset=offset, since=since, folder=folder)
     return results

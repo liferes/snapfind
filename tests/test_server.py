@@ -91,6 +91,13 @@ class TestServer(unittest.TestCase):
             self.assertEqual(resp.status, 200)
             self.assertEqual(resp.read(), self.img_path.read_bytes())
 
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/api/status") as resp:
+            st = json.loads(resp.read().decode("utf-8"))
+        self.assertEqual(st["version"], "0.2.0")
+
+        st_fav, _, _ = self._raw_request("GET", "/favicon.ico", {"Host": f"127.0.0.1:{self.port}"})
+        self.assertEqual(st_fav, 204)
+
     def test_host_header_validation_rejects_dns_rebinding(self) -> None:
         status, _, _ = self._raw_request("GET", "/api/search?q=6600", {"Host": f"evil.example:{self.port}"})
         self.assertEqual(status, 403)
@@ -208,17 +215,26 @@ class TestServer(unittest.TestCase):
         read_calls: list[str] = []
 
         def tracked_read_bytes(p: Path) -> bytes:
-            if p.parent == server.WEB_DIR:
+            if server.WEB_DIR in p.parents:
                 read_calls.append(p.name)
             return orig_read_bytes(p)
 
         with mock.patch.object(Path, "read_bytes", tracked_read_bytes):
-            for route, expected_name in (("/", "index.html"), ("/app.css", "app.css"), ("/app.js", "app.js")):
+            for route, expected_name in (
+                ("/", "index.html"),
+                ("/app.css", "app.css"),
+                ("/app.js", "app.js"),
+                ("/fonts/geist.woff2", "geist.woff2"),
+                ("/fonts/geist-mono.woff2", "geist-mono.woff2"),
+            ):
                 st1, hdrs1, body1 = self._raw_request("GET", route, {"Host": f"127.0.0.1:{self.port}"})
                 self.assertEqual(st1, 200)
                 self.assertTrue(body1)
                 self.assertIn("etag", hdrs1)
                 self.assertEqual(hdrs1.get("cache-control"), "no-cache")
+                if route.endswith(".woff2"):
+                    self.assertEqual(hdrs1.get("content-type"), "font/woff2")
+                    self.assertTrue(body1.startswith(b"wOF2"))
 
                 st2, hdrs2, body2 = self._raw_request("GET", route, {"Host": f"127.0.0.1:{self.port}"})
                 self.assertEqual(st2, 200)
@@ -292,6 +308,79 @@ class TestServer(unittest.TestCase):
             self.assertIn('"revision": 0', text)
         finally:
             sse_sock.close()
+
+    def test_date_folder_filters_entities_and_copy_image(self) -> None:
+        import time
+
+        f1 = self.root / "folder_a"
+        f2 = self.root / "folder_a2"
+        f1.mkdir()
+        f2.mkdir()
+        p_today = f1 / "today.png"
+        p_old = f1 / "old.png"
+        p_other = f2 / "other.png"
+        for p in (p_today, p_old, p_other):
+            Image.new("RGB", (32, 32), "black").save(p)
+
+        now = time.time()
+        with closing(db.connect()) as conn:
+            id_today = db.upsert(
+                conn,
+                str(p_today),
+                now - 60,
+                50,
+                32,
+                32,
+                "Invoice INV-2026-0419 at https://acme.test/pay",
+            )
+            db.upsert(conn, str(p_old), now - 40 * 86400, 50, 32, 32, "Invoice INV-2026-0100")
+            db.upsert(conn, str(p_other), now - 60, 50, 32, 32, "Invoice INV-2026-0999")
+
+        url = f"http://127.0.0.1:{self.port}/api/search?q=Invoice&days=today&folder={urllib.request.quote(str(f1))}"
+        with urllib.request.urlopen(url) as resp:
+            filtered = json.loads(resp.read().decode("utf-8"))
+        self.assertEqual(filtered["match_total"], 1)
+        self.assertEqual(filtered["results"][0]["id"], id_today)
+
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/api/item?id={id_today}") as resp:
+            detail = json.loads(resp.read().decode("utf-8"))
+        self.assertEqual(
+            detail["entities"],
+            [
+                {"kind": "url", "value": "https://acme.test/pay"},
+                {"kind": "code", "value": "INV-2026-0419"},
+            ],
+        )
+
+        st_bad, _, _ = self._raw_request(
+            "POST",
+            f"/api/copy-image?id={id_today}",
+            {"Host": f"127.0.0.1:{self.port}"},
+        )
+        self.assertEqual(st_bad, 403)
+
+        st_missing, _, _ = self._raw_request(
+            "POST",
+            "/api/copy-image?id=9999",
+            {
+                "Host": f"127.0.0.1:{self.port}",
+                "Origin": f"http://127.0.0.1:{self.port}",
+            },
+        )
+        self.assertEqual(st_missing, 404)
+
+        with mock.patch("snapfind.server.clipboard.copy_image") as mock_copy:
+            st_ok, _, body_ok = self._raw_request(
+                "POST",
+                f"/api/copy-image?id={id_today}",
+                {
+                    "Host": f"127.0.0.1:{self.port}",
+                    "Origin": f"http://127.0.0.1:{self.port}",
+                },
+            )
+        self.assertEqual(st_ok, 200)
+        self.assertEqual(json.loads(body_ok)["ok"], True)
+        mock_copy.assert_called_once_with(str(p_today))
 
 
 if __name__ == "__main__":

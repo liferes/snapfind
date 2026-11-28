@@ -7,7 +7,7 @@ from contextlib import closing
 from datetime import datetime
 from typing import Sequence
 
-from . import __version__, config, db, indexer, server
+from . import __version__, config, db, indexer, server, tray
 
 
 def _highlight_ansi(snippet: str, matches: list[list[int]], use_color: bool) -> str:
@@ -91,6 +91,10 @@ def _cmd_ui(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_tray(args: argparse.Namespace) -> int:
+    return tray.run_tray(port=args.port, open_browser=args.open)
+
+
 def _cmd_folders(_args: argparse.Namespace) -> int:
     cfg = config.load()
     if not cfg["folders"]:
@@ -158,10 +162,19 @@ def build_parser() -> argparse.ArgumentParser:
     p_search.add_argument("--open", type=int, metavar="N", help="Open result #N with default viewer")
     p_search.set_defaults(func=_cmd_search)
 
-    p_ui = sub.add_parser("ui", help="Start the local web UI")
+    p_ui = sub.add_parser(
+        "ui",
+        aliases=["web", "serve", "start", "server"],
+        help="Start the local web UI",
+    )
     p_ui.add_argument("--port", type=int, default=8765, help="Port to bind on 127.0.0.1 (default 8765)")
     p_ui.add_argument("--no-browser", action="store_true", help="Do not open browser automatically")
     p_ui.set_defaults(func=_cmd_ui)
+
+    p_tray = sub.add_parser("tray", help="Run background watcher and UI in the system tray")
+    p_tray.add_argument("--port", type=int, default=8765, help="Port to bind on 127.0.0.1 (default 8765)")
+    p_tray.add_argument("--open", action="store_true", help="Open browser on launch")
+    p_tray.set_defaults(func=_cmd_tray)
 
     p_folders = sub.add_parser("folders", help="List indexed folders")
     p_folders.set_defaults(func=_cmd_folders)
@@ -180,9 +193,28 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+_KNOWN_COMMANDS = {
+    "index",
+    "search",
+    "ui",
+    "web",
+    "serve",
+    "start",
+    "server",
+    "tray",
+    "folders",
+    "add-folder",
+    "remove-folder",
+    "stats",
+}
+
+
 def main(argv: Sequence[str] | None = None) -> int:
+    raw_args = list(sys.argv[1:] if argv is None else argv)
+    if raw_args and not raw_args[0].startswith("-") and raw_args[0] not in _KNOWN_COMMANDS:
+        raw_args = ["search", *raw_args]
     parser = build_parser()
-    args = parser.parse_args(argv)
+    args = parser.parse_args(raw_args)
     if not getattr(args, "command", None):
         parser.print_help()
         return 0

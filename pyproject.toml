@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "snapfind"
-version = "0.1.0"
+version = "0.2.0"
 description = "Offline Windows screenshot OCR and instant search"
 readme = "README.md"
 license = "MIT"
@@ -25,8 +25,11 @@ dependencies = [
 [project.scripts]
 snapfind = "snapfind.cli:main"
 
+[project.gui-scripts]
+snapfind-tray = "snapfind.tray:main"
+
 [tool.setuptools.packages.find]
 include = ["snapfind*"]
 
 [tool.setuptools.package-data]
-snapfind = ["web/*"]
+snapfind = ["web/*", "web/fonts/*"]

@@ -4,66 +4,173 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>snapfind</title>
+  <link id="app-favicon" rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='1' y='1' width='30' height='30' rx='7' fill='%23181c24' stroke='%232f384a' stroke-width='1.5'/%3E%3Cpath d='M7 11.5V7h4.5M20.5 7H25v4.5M7 20.5V25h4.5M20.5 25H25v-4.5' fill='none' stroke='%234da6ff' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='16' cy='16' r='3.2' fill='%234da6ff'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="/app.css">
 </head>
 <body>
-  <header class="topbar">
-    <div class="topbar-row">
-      <div class="brand-group">
-        <span class="brand">snapfind</span>
-        <span id="status-line" class="status-line">Loading index...</span>
+  <div id="app-shell" class="app-shell">
+    <aside class="sidebar" aria-label="Navigation and filters">
+      <div class="sidebar-brand">
+        <div class="brand-lockup">
+          <svg class="brand-mark" width="22" height="22" viewBox="0 0 32 32" aria-hidden="true">
+            <rect class="brand-mark-bg" x="1" y="1" width="30" height="30" rx="7" stroke-width="1.5"/>
+            <path class="brand-mark-frame" d="M7 11.5V7h4.5M20.5 7H25v4.5M7 20.5V25h4.5M20.5 25H25v-4.5" fill="none" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+            <circle class="brand-mark-dot" cx="16" cy="16" r="3.2"/>
+          </svg>
+          <span class="brand">snapfind</span>
+        </div>
+        <button id="version-btn" type="button" class="version-pill" title="What's new and shortcuts (?)">v0.2.0</button>
       </div>
-      <div class="actions-group">
-        <button id="live-btn" type="button" class="btn btn-live is-live" aria-pressed="true" title="Toggle live auto-refresh">Live</button>
-        <button id="rescan-btn" type="button" class="btn">Rescan</button>
-      </div>
-    </div>
-    <div class="search-wrap">
-      <input
-        id="search-input"
-        type="search"
-        autocomplete="off"
-        spellcheck="false"
-        placeholder="Search text inside your screenshots, e.g. order id, error, 8080"
-        aria-label="Search text inside your screenshots"
-      >
-      <kbd class="shortcut-hint" title="Press / to focus">/</kbd>
-    </div>
-  </header>
 
-  <main class="main">
-    <div id="notice-bar" class="notice-bar" role="status" aria-live="polite" hidden></div>
-    <div id="empty-state" class="empty-state" hidden></div>
-    <div id="grid" class="grid" role="list"></div>
-    <nav id="pager" class="pager" aria-label="Pagination" hidden>
-      <span id="pager-info" class="pager-info"></span>
-      <div class="pager-controls">
-        <button id="prev-page-btn" type="button" class="btn" title="Previous page ([)">Prev</button>
-        <span id="page-label" class="pager-label">Page 1 / 1</span>
-        <button id="next-page-btn" type="button" class="btn" title="Next page (])">Next</button>
+      <div class="sidebar-scroll">
+        <section class="nav-section">
+          <div class="nav-heading">Time</div>
+          <div id="date-filters" class="nav-list" role="group" aria-label="Date filter">
+            <button type="button" class="nav-item is-active" data-days="" aria-pressed="true">All screenshots</button>
+            <button type="button" class="nav-item" data-days="today" aria-pressed="false">Today</button>
+            <button type="button" class="nav-item" data-days="7" aria-pressed="false">Past 7 days</button>
+            <button type="button" class="nav-item" data-days="30" aria-pressed="false">Past 30 days</button>
+          </div>
+        </section>
+
+        <section class="nav-section">
+          <div class="nav-heading">Folders</div>
+          <div id="folder-list" class="nav-list" role="group" aria-label="Folder filter">
+            <button type="button" class="nav-item is-active" data-folder="" aria-pressed="true">All folders</button>
+          </div>
+        </section>
       </div>
-      <label class="pager-size">
-        <span>Per page</span>
-        <select id="limit-select" class="pager-select" aria-label="Results per page">
-          <option value="24">24</option>
-          <option value="60" selected>60</option>
-          <option value="120">120</option>
-        </select>
-      </label>
-    </nav>
-  </main>
+
+      <div class="sidebar-footer">
+        <div id="status-line" class="status-block" aria-live="polite">
+          <div id="status-count" class="status-count">Loading index...</div>
+          <div class="status-sub">
+            <span id="status-updated"></span>
+            <span id="status-watch" class="status-watch" hidden>Watching</span>
+          </div>
+        </div>
+        <div class="sidebar-controls">
+          <button id="live-btn" type="button" class="btn btn-live is-live" aria-pressed="true" title="Toggle live auto-refresh">Live</button>
+          <button id="rescan-btn" type="button" class="btn">Rescan</button>
+          <button id="theme-btn" type="button" class="btn btn-icon" title="Switch color theme" aria-label="Switch color theme">Light</button>
+          <button id="help-btn" type="button" class="btn btn-icon" title="Shortcuts and 0.2.0 changelog (?)" aria-label="Shortcuts and changelog">?</button>
+        </div>
+      </div>
+    </aside>
+
+    <div class="workspace">
+      <header class="command-bar">
+        <div class="search-box">
+          <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <circle cx="11" cy="11" r="7"/>
+            <path d="m20 20-3.5-3.5" stroke-linecap="round"/>
+          </svg>
+          <input
+            id="search-input"
+            type="search"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="Search text inside your screenshots, e.g. order id, error, 8080"
+            aria-label="Search text inside your screenshots"
+          >
+          <span id="result-badge" class="result-badge" hidden></span>
+          <button id="clear-search" type="button" class="clear-btn" aria-label="Clear search" hidden>&times;</button>
+          <kbd class="shortcut-hint" title="Press / to focus">/</kbd>
+        </div>
+
+        <div id="density-toggle" class="segmented" role="group" aria-label="Grid density">
+          <button type="button" class="seg-btn is-active" data-density="normal" aria-pressed="true">Comfortable</button>
+          <button type="button" class="seg-btn" data-density="dense" aria-pressed="false">Compact</button>
+        </div>
+      </header>
+
+      <main class="gallery-scroll">
+        <div class="gallery-content">
+          <div id="notice-bar" class="notice-bar" role="status" aria-live="polite" hidden></div>
+          <div id="empty-state" class="empty-state" hidden></div>
+          <div id="grid" class="gallery-groups"></div>
+          <nav id="pager" class="pager" aria-label="Pagination" hidden>
+            <span id="pager-info" class="pager-info"></span>
+            <div class="pager-controls">
+              <button id="prev-page-btn" type="button" class="btn" title="Previous page ([)">Prev</button>
+              <span id="page-label" class="pager-label">Page 1 / 1</span>
+              <button id="next-page-btn" type="button" class="btn" title="Next page (])">Next</button>
+            </div>
+            <label class="pager-size">
+              <span>Per page</span>
+              <select id="limit-select" class="pager-select" aria-label="Results per page">
+                <option value="24">24</option>
+                <option value="60" selected>60</option>
+                <option value="120">120</option>
+              </select>
+            </label>
+          </nav>
+        </div>
+      </main>
+    </div>
+
+    <aside id="inspector" class="inspector" hidden aria-label="Screenshot details">
+      <div class="ins-head">
+        <div class="ins-title-wrap">
+          <div id="ins-name" class="ins-name"></div>
+          <div class="ins-meta">
+            <span id="ins-dims"></span>
+            <span id="ins-date"></span>
+          </div>
+        </div>
+        <div class="ins-head-btns">
+          <button id="ins-expand" type="button" class="btn btn-ghost" title="Open full screen (Enter)">Expand</button>
+          <button id="ins-close" type="button" class="btn btn-ghost" aria-label="Close inspector">&times;</button>
+        </div>
+      </div>
+
+      <div class="ins-body">
+        <button id="ins-preview-btn" type="button" class="ins-preview" title="Click to expand full screen">
+          <img id="ins-img" alt="">
+        </button>
+
+        <div class="ins-actions">
+          <button id="ins-copy-img" type="button" class="btn btn-primary">Copy image</button>
+          <button id="ins-copy" type="button" class="btn">Copy text</button>
+          <button id="ins-open" type="button" class="btn">Open</button>
+          <button id="ins-reveal" type="button" class="btn">Folder</button>
+        </div>
+
+        <div id="ins-error" class="lb-error" role="alert" hidden></div>
+
+        <div id="ins-entities-wrap" class="lb-entities-wrap" hidden>
+          <div class="section-label">Quick copy</div>
+          <div id="ins-entities" class="lb-entities"></div>
+        </div>
+
+        <div class="ins-text-wrap">
+          <div class="section-label">Extracted text</div>
+          <pre id="ins-text" class="lb-text"></pre>
+        </div>
+      </div>
+    </aside>
+  </div>
 
   <div id="lightbox" class="lightbox" hidden tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="lb-name">
     <div class="lb-backdrop" data-close="1"></div>
     <div class="lb-dialog">
-      <div class="lb-media">
-        <img id="lb-img" alt="">
+      <div class="lb-media-wrap">
+        <div class="lb-media-bar">
+          <span id="lb-counter" class="lb-counter"></span>
+          <button id="lb-zoom" type="button" class="btn btn-ghost">Actual size</button>
+        </div>
+        <div id="lb-media" class="lb-media">
+          <img id="lb-img" alt="">
+        </div>
       </div>
       <aside class="lb-side">
         <div class="lb-head">
-          <div>
+          <div class="lb-title-wrap">
             <div id="lb-name" class="lb-name"></div>
-            <div id="lb-meta" class="lb-meta"></div>
+            <div id="lb-meta" class="lb-meta">
+              <span id="lb-dims"></span>
+              <span id="lb-date"></span>
+            </div>
           </div>
           <div class="lb-nav-btns">
             <button id="lb-prev" type="button" class="btn btn-ghost" aria-label="Previous image" title="Previous (Left Arrow)">&lsaquo;</button>
@@ -72,14 +179,56 @@
           </div>
         </div>
         <div class="lb-actions">
+          <button id="lb-copy-img" type="button" class="btn btn-primary">Copy image</button>
+          <button id="lb-copy" type="button" class="btn">Copy text</button>
           <button id="lb-open" type="button" class="btn">Open</button>
           <button id="lb-reveal" type="button" class="btn">Show in folder</button>
-          <button id="lb-copy" type="button" class="btn">Copy text</button>
         </div>
         <div id="lb-error" class="lb-error" role="alert" hidden></div>
-        <div class="lb-text-label">Extracted text</div>
+        <div id="lb-entities-wrap" class="lb-entities-wrap" hidden>
+          <div class="section-label">Quick copy</div>
+          <div id="lb-entities" class="lb-entities"></div>
+        </div>
+        <div class="section-label">Extracted text</div>
         <pre id="lb-text" class="lb-text"></pre>
       </aside>
+    </div>
+  </div>
+
+  <div id="info-modal" class="lightbox" hidden tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="info-title">
+    <div class="lb-backdrop" data-info-close="1"></div>
+    <div class="info-dialog">
+      <div class="info-head">
+        <div>
+          <h2 id="info-title" class="info-title">snapfind 0.2.0</h2>
+          <p class="info-sub">Local offline screenshot search</p>
+        </div>
+        <button id="info-close" type="button" class="btn btn-ghost" aria-label="Close">Esc</button>
+      </div>
+      <div class="info-body">
+        <section class="info-section">
+          <h3>What's new in 0.2.0</h3>
+          <ul class="info-list">
+            <li>Three-zone studio layout with sidebar Time/Folders navigation, date-grouped gallery, and docked inspector.</li>
+            <li>Copy image button in the inspector, lightbox, and card hover actions (writes DIB and PNG to the clipboard).</li>
+            <li>Date filter (Today, Past 7 days, Past 30 days) and watched-folder filter synced with the URL.</li>
+            <li>Quick copy chips for extracted links, emails, Windows paths, ticket IDs, UUIDs, and IP:port strings.</li>
+            <li>Background system tray mode via snapfind tray and snapfind-tray.bat with no open terminal window.</li>
+            <li>Paginated results (24, 60, 120 per page) and live folder watching over Server-Sent Events.</li>
+          </ul>
+        </section>
+        <section class="info-section">
+          <h3>Keyboard shortcuts</h3>
+          <div class="shortcut-grid">
+            <div class="shortcut-row"><kbd>/</kbd><span>Focus search box</span></div>
+            <div class="shortcut-row"><kbd>?</kbd><span>Open changelog and shortcuts</span></div>
+            <div class="shortcut-row"><kbd>Arrow keys</kbd><span>Move across cards or step in lightbox</span></div>
+            <div class="shortcut-row"><kbd>Enter</kbd><span>Open selected screenshot full screen</span></div>
+            <div class="shortcut-row"><div class="shortcut-keys"><kbd>[</kbd> / <kbd>]</kbd></div><span>Previous or next page</span></div>
+            <div class="shortcut-row"><kbd>Esc</kbd><span>Close dialog or inspector, or clear/blur search</span></div>
+          </div>
+        </section>
+      </div>
     </div>
   </div>
 
