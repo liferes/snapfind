@@ -7,7 +7,7 @@ import threading
 import unittest
 import urllib.error
 import urllib.request
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
 from unittest import mock
@@ -272,6 +272,25 @@ class TestServer(unittest.TestCase):
         leftover_tmps = list(config.thumbs_dir().glob("*.tmp.jpg"))
         self.assertEqual(leftover_tmps, [])
 
+    def test_thumb_future_finished_before_callback_is_registered_does_not_deadlock(self) -> None:
+        state = server.AppState(db_path=None)
+        finished: Future[Path] = Future()
+        finished.set_result(self.root / "thumb.jpg")
+        state._thumb_executor = mock.Mock(submit=mock.Mock(return_value=finished))
+
+        result: list[Path] = []
+
+        def call() -> None:
+            result.append(
+                state.get_or_build_thumb({"id": 1, "path": str(self.img_path), "mtime": 1.0})
+            )
+
+        worker = threading.Thread(target=call, daemon=True)
+        worker.start()
+        worker.join(timeout=5)
+        self.assertFalse(worker.is_alive(), "get_or_build_thumb deadlocked on a finished future")
+        self.assertEqual(result, [self.root / "thumb.jpg"])
+
     def test_paginated_search_and_sse_events_clean_shutdown(self) -> None:
         with closing(db.connect()) as conn:
             for i in range(2, 6):
@@ -381,6 +400,72 @@ class TestServer(unittest.TestCase):
         self.assertEqual(st_ok, 200)
         self.assertEqual(json.loads(body_ok)["ok"], True)
         mock_copy.assert_called_once_with(str(p_today))
+
+    def test_out_of_range_integer_params_do_not_kill_the_connection(self) -> None:
+        too_big = 2**63
+        host = f"127.0.0.1:{self.port}"
+        for path in (
+            f"/api/item?id={too_big}",
+            f"/api/image?id={too_big}",
+            f"/api/thumb?id={too_big}",
+        ):
+            status, _, body = self._raw_request("GET", path, {"Host": host})
+            self.assertEqual(status, 404, path)
+            self.assertEqual(json.loads(body)["error"], "not found")
+
+        for query in ("", "6600", "88"):
+            status, _, body = self._raw_request(
+                "GET", f"/api/search?q={query}&offset={too_big}", {"Host": host}
+            )
+            self.assertEqual(status, 200, query)
+            data = json.loads(body)
+            self.assertEqual(data["results"], [])
+            self.assertFalse(data["has_more"])
+
+        status, _, _ = self._raw_request("GET", f"/api/item?id={too_big - 1}", {"Host": host})
+        self.assertEqual(status, 404)
+
+    def test_post_body_is_drained_so_keepalive_stays_in_sync(self) -> None:
+        host = f"127.0.0.1:{self.port}"
+        body = b'{"note": "x"}'
+
+        with mock.patch.object(self.httpd.app_state, "start_reindex", return_value=True):
+            conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+            try:
+                conn.putrequest("POST", "/api/reindex", skip_host=True)
+                conn.putheader("Host", host)
+                conn.putheader("Origin", f"http://127.0.0.1:{self.port}")
+                conn.putheader("Content-Length", str(len(body)))
+                conn.endheaders()
+                conn.send(body)
+                first = conn.getresponse()
+                self.assertEqual(first.status, 200)
+                first.read()
+
+                conn.request("GET", "/api/status", headers={"Host": host})
+                second = conn.getresponse()
+                self.assertEqual(second.status, 200)
+                self.assertEqual(json.loads(second.read())["version"], "0.3.0")
+            finally:
+                conn.close()
+
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        try:
+            conn.putrequest("POST", "/api/reindex", skip_host=True)
+            conn.putheader("Host", host)
+            conn.putheader("Content-Length", str(len(body)))
+            conn.endheaders()
+            conn.send(body)
+            rejected = conn.getresponse()
+            self.assertEqual(rejected.status, 403)
+            rejected.read()
+
+            conn.request("GET", "/api/status", headers={"Host": host})
+            after_reject = conn.getresponse()
+            self.assertEqual(after_reject.status, 200)
+            after_reject.read()
+        finally:
+            conn.close()
 
     def test_nul_byte_in_query_does_not_drop_connection(self) -> None:
         st, _, body = self._raw_request(

@@ -1,8 +1,10 @@
 import os
+import subprocess
 import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from unittest import mock
 
 from snapfind import db, indexer
 
@@ -23,6 +25,23 @@ class TestIndexer(unittest.TestCase):
         else:
             os.environ["SNAPFIND_HOME"] = self._old_home
         self.tmp.cleanup()
+
+    def test_junction_cycle_is_walked_once(self) -> None:
+        if os.name != "nt":
+            self.skipTest("junctions are Windows-only")
+        img = self.shots / "sub" / "one.png"
+        img.parent.mkdir()
+        img.write_bytes(b"png")
+        (self.shots / "two.png").write_bytes(b"png")
+        link = self.shots / "sub" / "back"
+        made = subprocess.run(
+            ["cmd", "/c", "mklink", "/J", str(link), str(self.shots)],
+            capture_output=True,
+        )
+        if made.returncode != 0:
+            self.skipTest("cannot create a junction here")
+        found = indexer.walk_images([str(self.shots)])
+        self.assertEqual(sorted(p.name for p in found), ["one.png", "two.png"])
 
     def test_incremental_update_delete_and_error_skip(self) -> None:
         img1 = self.shots / "one.png"
@@ -85,6 +104,28 @@ class TestIndexer(unittest.TestCase):
         with closing(db.connect()) as conn:
             self.assertEqual(len(db.search(conn, "updated invoice")), 1)
             self.assertEqual(db.stats(conn)["failed"], 0)
+
+    def test_stat_failure_keeps_existing_row(self) -> None:
+        good = self.shots / "good.png"
+        locked = self.shots / "locked.png"
+        good.write_bytes(b"good")
+        locked.write_bytes(b"locked")
+        indexer.index(folders=[str(self.shots)], ocr=lambda p: ("invoice text", 10, 10))
+
+        real_stat = Path.stat
+
+        def flaky_stat(path: Path, *args, **kwargs):
+            if path.name == "locked.png":
+                raise PermissionError(13, "Access is denied", str(path))
+            return real_stat(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "stat", flaky_stat):
+            summary = indexer.index(folders=[str(self.shots)], ocr=lambda p: ("invoice text", 10, 10))
+
+        self.assertEqual(summary["removed"], 0)
+        with closing(db.connect()) as conn:
+            self.assertEqual(db.stats(conn)["total"], 2)
+            self.assertEqual(len(db.search(conn, "invoice")), 2)
 
     def test_vanished_file_and_unavailable_folder_are_safe(self) -> None:
         vanish = self.shots / "vanish.png"

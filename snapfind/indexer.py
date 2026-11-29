@@ -12,6 +12,24 @@ from .ocr import recognize as default_recognize
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".bmp", ".gif", ".tif", ".tiff", ".webp"}
 
 
+def walk_tree(root: Path):
+    """Yield (folder, filenames) under root, visiting each real folder once.
+
+    Windows junctions are reparse points, not symlinks, so os.walk descends
+    into them even with followlinks=False. The user profile ships
+    `Application Data -> AppData\\Local`, which loops back on itself, and a
+    folder above one took 7 s to list four files before this guard.
+    """
+    seen: set[str] = set()
+    for dirpath, dirnames, filenames in os.walk(root):
+        key = os.path.normcase(os.path.realpath(dirpath))
+        if key in seen:
+            dirnames[:] = []
+            continue
+        seen.add(key)
+        yield Path(dirpath), filenames
+
+
 def walk_images(folders: list[str]) -> list[Path]:
     found: list[Path] = []
     seen: set[str] = set()
@@ -19,9 +37,9 @@ def walk_images(folders: list[str]) -> list[Path]:
         root = Path(folder)
         if not root.is_dir():
             continue
-        for dirpath, _, filenames in os.walk(root):
+        for dirpath, filenames in walk_tree(root):
             for fname in filenames:
-                p = Path(dirpath) / fname
+                p = dirpath / fname
                 if p.suffix.lower() not in IMAGE_EXTS:
                     continue
                 resolved = p.resolve()
@@ -72,12 +90,15 @@ def index(
         existing_paths: set[str] = set()
 
         for idx, file_path in enumerate(files, start=1):
+            path_str = str(file_path)
             try:
                 stat = file_path.stat()
             except OSError:
+                # Cannot inspect it: keep whatever we already know rather than
+                # letting delete_missing drop a file that may still exist.
+                existing_paths.add(path_str)
                 continue
 
-            path_str = str(file_path)
             existing_paths.add(path_str)
             norm = os.path.normcase(os.path.realpath(path_str))
             mtime = float(stat.st_mtime)

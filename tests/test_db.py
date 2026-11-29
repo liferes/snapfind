@@ -113,6 +113,27 @@ class TestDb(unittest.TestCase):
             self.assertEqual(total, 1, f"failed for query={query!r}")
             self.assertEqual([h["name"] for h in hits], ["today.png"])
 
+    def test_repeated_query_terms_are_deduplicated_before_matching(self) -> None:
+        db.upsert(self.conn, r"C:\shots\dup.png", 100.0, 10, 100, 100, "timeout code 42")
+
+        seen: list[tuple[str, list[object]]] = []
+
+        class SpyConn:
+            def __init__(self, real):
+                self._real = real
+
+            def execute(self, sql, params=()):
+                seen.append((sql, list(params)))
+                return self._real.execute(sql, params)
+
+        hits, total = db.search_page(SpyConn(self.conn), "timeout " * 500, limit=10)
+
+        self.assertEqual(total, 1)
+        self.assertEqual([h["name"] for h in hits], ["dup.png"])
+        fts_params = [params[0] for sql, params in seen if "images_fts MATCH" in sql]
+        self.assertEqual(len(fts_params), 2)  # count query + page query
+        self.assertEqual(set(fts_params), {'"timeout"'})
+
 
 if __name__ == "__main__":
     unittest.main()

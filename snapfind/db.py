@@ -9,6 +9,9 @@ from typing import Any
 
 from . import config
 
+# Largest value SQLite can bind as an INTEGER; larger Python ints raise OverflowError.
+SQLITE_MAX_INT = 2**63 - 1
+
 
 def connect(
     path: Path | None = None,
@@ -231,12 +234,14 @@ def search_page(
     since: float | None = None,
     folder: str | None = None,
 ) -> tuple[list[dict[str, Any]], int]:
-    limit = max(1, int(limit))
-    offset = max(0, int(offset))
+    limit = min(max(1, int(limit)), SQLITE_MAX_INT)
+    offset = min(max(0, int(offset)), SQLITE_MAX_INT)
     q = q.replace("\x00", "")
     if folder:
         folder = folder.replace("\x00", "")
-    terms = [t for t in q.strip().split() if t]
+    # Drop repeats: every term is ANDed into the FTS expression, and a long run
+    # of identical terms makes bm25 ordering take seconds per request.
+    terms = list(dict.fromkeys(t for t in q.strip().split() if t))
 
     extra_clauses: list[str] = []
     extra_params: list[Any] = []

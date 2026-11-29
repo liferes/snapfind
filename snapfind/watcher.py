@@ -3,10 +3,11 @@ from __future__ import annotations
 import os
 import threading
 import time
+from pathlib import Path
 from typing import Any, Callable
 
 from . import config
-from .indexer import IMAGE_EXTS
+from .indexer import IMAGE_EXTS, walk_tree
 
 
 def scan_snapshot(folders: list[str]) -> dict[str, tuple[int, int]]:
@@ -15,26 +16,18 @@ def scan_snapshot(folders: list[str]) -> dict[str, tuple[int, int]]:
     for folder in folders:
         if not folder or not os.path.isdir(folder):
             continue
-        stack = [folder]
-        while stack:
-            current_dir = stack.pop()
-            try:
-                with os.scandir(current_dir) as it:
-                    for entry in it:
-                        try:
-                            if entry.is_dir(follow_symlinks=False):
-                                stack.append(entry.path)
-                            elif entry.is_file(follow_symlinks=True):
-                                ext = os.path.splitext(entry.name)[1].lower()
-                                if ext not in IMAGE_EXTS:
-                                    continue
-                                st = entry.stat()
-                                norm = os.path.normcase(os.path.realpath(entry.path))
-                                snapshot[norm] = (int(st.st_mtime_ns), int(st.st_size))
-                        except OSError:
-                            continue
-            except OSError:
-                continue
+        for dirpath, filenames in walk_tree(Path(folder)):
+            for fname in filenames:
+                path = dirpath / fname
+                ext = os.path.splitext(fname)[1].lower()
+                if ext not in IMAGE_EXTS:
+                    continue
+                try:
+                    st = os.stat(path)
+                except OSError:
+                    continue
+                norm = os.path.normcase(os.path.realpath(path))
+                snapshot[norm] = (int(st.st_mtime_ns), int(st.st_size))
     return snapshot
 
 

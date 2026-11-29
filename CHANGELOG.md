@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- `walk_images()` and the watcher snapshot visit each real folder once. Junctions are reparse points rather than symlinks, so both walks descended into the profile's `Application Data` loop; four files took 18 seconds.
+- A file whose `stat()` fails is recorded as present before the scan skips it, so `delete_missing` no longer drops a row for a screenshot that still exists.
+- `search_page()` clamps `limit` and `offset` to SQLite's integer range and drops duplicate query terms before building the FTS expression. A 40 KB query of one repeated word took 8.9 s, now 0.01 s.
+- `/api/thumb` registers the future callback outside the state lock, so a thumbnail that finished early can no longer deadlock the request thread.
+- Request ids above SQLite's integer range return `404` instead of raising `OverflowError` with no HTTP status.
+- `POST` bodies are drained before routing, so a keep-alive connection no longer reads the next request out of the previous body.
+
 ## 0.3.0
 
 ### Reliability and resilience

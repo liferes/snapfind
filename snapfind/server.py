@@ -136,6 +136,7 @@ class AppState:
         if thumb_file.is_file():
             return thumb_file
 
+        created = False
         with self.lock:
             if thumb_file.is_file():
                 return thumb_file
@@ -145,7 +146,12 @@ class AppState:
             if fut is None:
                 fut = self._thumb_executor.submit(_build_thumb, src, thumb_file)
                 self._thumb_futures[key] = fut
-                fut.add_done_callback(lambda done_fut: self._clear_thumb_future(key, done_fut))
+                created = True
+
+        if created:
+            # Outside the lock: add_done_callback runs the callback inline when
+            # the future has already finished, and the callback takes self.lock.
+            fut.add_done_callback(lambda done_fut: self._clear_thumb_future(key, done_fut))
 
         return fut.result()
 
@@ -441,9 +447,9 @@ def _make_handler(state: AppState):
                 return None
             try:
                 val = int(raw)
-                return val if val > 0 else None
             except ValueError:
                 return None
+            return val if 0 < val <= db.SQLITE_MAX_INT else None
 
         def _lookup_item(self, image_id: int | None) -> dict[str, Any] | None:
             if image_id is None:
@@ -619,7 +625,32 @@ def _make_handler(state: AppState):
 
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "unknown route"})
 
+        def _discard_body(self) -> None:
+            """Consume the request body so a kept-alive connection stays in sync."""
+            raw_length = self.headers.get("Content-Length")
+            try:
+                length = int(raw_length) if raw_length else 0
+            except ValueError:
+                self.close_connection = True
+                return
+            if self.headers.get("Transfer-Encoding"):
+                self.close_connection = True
+                return
+            if length <= 0:
+                return
+            if length > 65536:
+                self.close_connection = True
+                return
+            remaining = length
+            while remaining > 0:
+                chunk = self.rfile.read(min(remaining, 8192))
+                if not chunk:
+                    self.close_connection = True
+                    return
+                remaining -= len(chunk)
+
         def do_POST(self) -> None:
+            self._discard_body()
             if not self._validate_host():
                 return
             if not self._validate_csrf_post():

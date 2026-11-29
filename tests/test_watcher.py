@@ -1,5 +1,6 @@
 import json
 import os
+import subprocess
 import tempfile
 import threading
 import time
@@ -11,7 +12,7 @@ from unittest import mock
 from PIL import Image
 
 from snapfind import config, server
-from snapfind.watcher import FolderWatcher
+from snapfind.watcher import FolderWatcher, scan_snapshot
 
 
 class TestWatcher(unittest.TestCase):
@@ -31,6 +32,22 @@ class TestWatcher(unittest.TestCase):
         else:
             os.environ["SNAPFIND_HOME"] = self._old_home
         self.tmp.cleanup()
+
+    def test_snapshot_walks_a_junction_cycle_once(self) -> None:
+        if os.name != "nt":
+            self.skipTest("junctions are Windows-only")
+        img = self.shots / "sub" / "one.png"
+        img.parent.mkdir()
+        img.write_bytes(b"png")
+        link = self.shots / "sub" / "back"
+        made = subprocess.run(
+            ["cmd", "/c", "mklink", "/J", str(link), str(self.shots)],
+            capture_output=True,
+        )
+        if made.returncode != 0:
+            self.skipTest("cannot create a junction here")
+        snapshot = scan_snapshot([str(self.shots)])
+        self.assertEqual(len(snapshot), 1)
 
     def test_folder_watcher_detects_add_modify_delete(self) -> None:
         events: list[float] = []
