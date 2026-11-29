@@ -2,17 +2,17 @@
 
 Search text inside your Windows screenshots from the terminal or a local browser tab. It runs Windows' built-in OCR engine (`Windows.Media.Ocr`) over your screenshot folders and stores the extracted text in a SQLite FTS5 `trigram` index; if you type 1 or 2 characters, it drops down to a `LIKE` filter automatically.
 
-Nothing goes over the network. No API keys, and nothing leaves your PC. All fonts (`Geist` and `Geist Mono`) are bundled locally in `snapfind/web/fonts/`.
+Nothing goes over the network. No API keys to set, and no requests leave your PC. All fonts (`Geist` and `Geist Mono`) are bundled locally in `snapfind/web/fonts/`.
 
 ![snapfind demo](docs/demo.gif)
 
 ## What's in it
 
-Windows handles the OCR locally for PNG, JPEG, BMP, GIF, TIFF, and WebP files. Once indexed, you get a 3-zone offline web UI (left Time and Folders sidebar, date-grouped contact sheet with Dark/Light themes and Comfortable/Compact density, and a docked right inspector plus full-screen lightbox) that watches your folders and pushes updates over Server-Sent Events (`/api/events`). Click any card to inspect extracted text, one-click `Copy image`, `Quick copy` extracted links, emails, paths, codes, UUIDs, or `IP:port` values, or jump straight to the file in Explorer.
+Windows handles the OCR locally for PNG, JPEG, BMP, GIF, TIFF, and WebP files. Once indexed, you get a 3-zone offline web UI: a left sidebar with Time and Folders, a date-grouped contact sheet with Dark/Light themes and Comfortable/Compact density, and a docked right inspector, plus a full-screen lightbox. It watches your folders and pushes updates over Server-Sent Events (`/api/events`). Click any card to inspect the extracted text, copy the image with `Copy image`, grab links, emails, paths, codes, UUIDs or `IP:port` values from `Quick copy`, or jump to the file in Explorer.
 
-For zero-terminal background use, launch the Windows system tray mode (`snapfind-tray.bat` or `snapfind tray`).
+If you don't want a terminal window sitting open, launch the system tray mode (`snapfind-tray.bat` or `snapfind tray`).
 
-Because the UI exposes actions that open files or write to your clipboard, the server binds strictly to `127.0.0.1`. Every request must match the bound loopback `Host` header, and `POST` routes (`/api/open`, `/api/reveal`, `/api/reindex`, `/api/copy-image`) reject cross-site or missing `Origin`/`Referer` headers with `403`.
+Because the UI exposes actions that open files or write to your clipboard, the server binds only to `127.0.0.1`. Every request must match the bound loopback `Host` header, and `POST` routes (`/api/open`, `/api/reveal`, `/api/reindex`, `/api/copy-image`) reject cross-site or missing `Origin`/`Referer` headers with `403`.
 
 ## Requirements
 
@@ -52,14 +52,14 @@ Pass `--full` to `index` if you want to re-OCR files that haven't changed. Other
 | Key | Action |
 | --- | --- |
 | `/` | Focus search box |
-| `?` | Open 0.3.0 changelog and shortcuts |
+| `?` | Open changelog and shortcuts |
 | `ArrowLeft` / `ArrowRight` / `ArrowUp` / `ArrowDown` | Move across cards |
 | `Enter` | Open selected screenshot full screen |
 | `ArrowLeft` / `ArrowRight` (in lightbox) | Step to previous or next hit |
 | `[` / `]` | Previous or next page |
 | `Esc` | Close modal or inspector, or clear/blur search |
 
-See [CHANGELOG.md](CHANGELOG.md) for the full list of `0.3.0` changes.
+See [CHANGELOG.md](CHANGELOG.md) for the full list of changes.
 
 ## Where your data stays
 

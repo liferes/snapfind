@@ -19,7 +19,7 @@
           </svg>
           <span class="brand">snapfind</span>
         </div>
-        <button id="version-btn" type="button" class="version-pill" title="What's new and shortcuts (?)">v0.3.0</button>
+        <button id="version-btn" type="button" class="version-pill" title="What's new and shortcuts (?)">v0.3.1</button>
       </div>
 
       <div class="sidebar-scroll">
@@ -200,21 +200,21 @@
     <div class="info-dialog">
       <div class="info-head">
         <div>
-          <h2 id="info-title" class="info-title">snapfind 0.3.0</h2>
+          <h2 id="info-title" class="info-title">snapfind 0.3.1</h2>
           <p class="info-sub">Local offline screenshot search</p>
         </div>
         <button id="info-close" type="button" class="btn btn-ghost" aria-label="Close">Esc</button>
       </div>
       <div class="info-body">
         <section class="info-section">
-          <h3>What's new in 0.3.0</h3>
+          <h3>What's new in 0.3.1</h3>
           <ul class="info-list">
-            <li>Replaced backtracking email extraction regex with a bounded linear pattern so long text inputs never stall OCR or item inspection.</li>
-            <li>Stripped NUL bytes in search queries and added explicit SQLite query error handling to keep HTTP connections healthy.</li>
-            <li>Added a bounded SQLite connection pool returned on request completion so short-lived HTTP calls never leak file handles.</li>
-            <li>Indexer now retries transient OCR failures while keeping previously indexed text searchable.</li>
-            <li>Skipped files vanishing mid-scan without aborting, and preserved indexed entries when a configured folder is temporarily offline.</li>
-            <li>Atomic config writes and explicit corrupted-config errors instead of silently resetting configured folders.</li>
+            <li>An email-address pattern that could stall on long text is linear now.</li>
+            <li>NUL bytes in a search query no longer kill the connection.</li>
+            <li>Connections are pooled and returned, so short-lived requests stop leaking file handles.</li>
+            <li>A failed OCR pass is retried, and the text already indexed stays searchable.</li>
+            <li>A file that vanishes mid-scan no longer aborts the run.</li>
+            <li>Config writes are atomic, and a corrupt config reports itself instead of silently resetting your folders.</li>
           </ul>
         </section>
         <section class="info-section">

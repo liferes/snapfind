@@ -93,7 +93,7 @@ class TestServer(unittest.TestCase):
 
         with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/api/status") as resp:
             st = json.loads(resp.read().decode("utf-8"))
-        self.assertEqual(st["version"], "0.3.0")
+        self.assertEqual(st["version"], "0.3.1")
 
         st_fav, _, _ = self._raw_request("GET", "/favicon.ico", {"Host": f"127.0.0.1:{self.port}"})
         self.assertEqual(st_fav, 204)
@@ -445,7 +445,7 @@ class TestServer(unittest.TestCase):
                 conn.request("GET", "/api/status", headers={"Host": host})
                 second = conn.getresponse()
                 self.assertEqual(second.status, 200)
-                self.assertEqual(json.loads(second.read())["version"], "0.3.0")
+                self.assertEqual(json.loads(second.read())["version"], "0.3.1")
             finally:
                 conn.close()
 
